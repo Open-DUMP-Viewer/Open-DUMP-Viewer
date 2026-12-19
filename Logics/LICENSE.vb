@@ -5,6 +5,7 @@ Imports System.Net.Http
 Imports System.Security.Cryptography
 Imports System.Text
 Imports System.Text.Json
+Imports System.Threading
 
 ''' <summary>
 ''' 公開鍵暗号方式によるライセンス検証ロジック
@@ -157,14 +158,17 @@ Public Class LICENSE
     Public Enum OnlineCheckOutcome
         ''' <summary>
         ''' 判定できない（HTTP 200 以外・通信失敗・タイムアウト・読めない応答）。
-        ''' 起動時の確認では「HTTP 200 かつ valid:false」でも、連続回数が RevokeConfirmationCount に届くまではここに入る。
+        ''' 起動時の確認では「HTTP 200 かつ valid:false」（期限切れとして扱う答えを除く）でも、
+        ''' 連続回数が RevokeConfirmationCount に届くまでは ApplyRevokeStrikes がここに替える。
         ''' </summary>
         Unknown = 0
         ''' <summary>使える（HTTP 200 かつ valid:true）</summary>
         Valid
         ''' <summary>
-        ''' 失効（HTTP 200 かつ valid:false）。起動時の確認では RevokeConfirmationCount 回連続で受けたとき、
-        ''' ［ライセンス認証］の確認（回数を数えない）では 1 回で入る。
+        ''' サーバーが「無効」と答えた（HTTP 200 かつ valid:false）。CheckOnline はこの答えをそのまま返す。
+        ''' 起動時の確認では、連続回数が RevokeConfirmationCount に届かない間 ApplyRevokeStrikes が Unknown に替える
+        ''' （期限切れとして扱う答えは替えない）。［ライセンス認証］の確認（回数を数えない）では 1 回でここに入る。
+        ''' 失効か期限切れかは DecideLicenseUse が決める（IsExpiredAnswer）。
         ''' </summary>
         Revoked
     End Enum
@@ -175,7 +179,7 @@ Public Class LICENSE
     Public NotInheritable Class OnlineCheckResult
         ''' <summary>答えの分類</summary>
         Public Property Outcome As OnlineCheckOutcome = OnlineCheckOutcome.Unknown
-        ''' <summary>status（Valid のときだけ読む。無い・文字列でないときは Nothing）</summary>
+        ''' <summary>status（Valid と Revoked のときに読む。無い・文字列でないときは Nothing）</summary>
         Public Property Status As String
         ''' <summary>grace_period_ends_at（Valid のときだけ読む。無い・日時として読めないときは Nothing）</summary>
         Public Property GracePeriodEndsAt As DateTime?
@@ -188,9 +192,10 @@ Public Class LICENSE
 
     ''' <summary>
     ''' サーバーにライセンスキーの有効性を問い合わせ、答えを 3 つに分ける。
+    ''' 「無効」回答の連続回数の記録（license.check）には触れない
+    ''' （起動時の確認では、この答えを ApplyRevokeStrikes に通してから判定する）。
     '''
-    ''' 「HTTP 200 かつ valid:false」の扱いは OutcomeForAnswer を参照
-    ''' （起動時の確認だけが「無効」回答の連続回数を数える）。
+    ''' 「HTTP 200 かつ valid:false」はそのまま Revoked とする（失効か期限切れかは DecideLicenseUse が決める）。
     ''' 404・429・5xx・通信失敗はいずれも「判定不能」（Unknown）とする
     ''' （API のルート未登録・プロキシによる遮断・サーバー障害と区別が付かず、
     ''' これらを失効として扱うと API 側の不具合が利用者の締め出しに直結するため）。
@@ -199,11 +204,8 @@ Public Class LICENSE
     ''' フォールバックするとキーが URL に載り、本改修の意味が無くなるため。
     ''' </summary>
     ''' <param name="licenseKey">検証するライセンスキー</param>
-    ''' <param name="countRevokeStrikes">
-    ''' 「無効」回答の連続回数を数えるか（起動時の確認は True、［ライセンス認証］でファイルを選んだときは False）
-    ''' </param>
-    ''' <returns>答えの分類と、Valid のときは status・grace_period_ends_at・expires_at</returns>
-    Public Shared Function CheckOnline(licenseKey As String, countRevokeStrikes As Boolean) As OnlineCheckResult
+    ''' <returns>答えの分類と、Valid のときは status・grace_period_ends_at・expires_at、Revoked のときは status</returns>
+    Public Shared Function CheckOnline(licenseKey As String) As OnlineCheckResult
         Dim result As New OnlineCheckResult()
         Try
             Using client As New HttpClient()
@@ -230,7 +232,7 @@ Public Class LICENSE
                         If Not doc.TryGetProperty("valid", validProp) Then Return result
 
                         If validProp.ValueKind = JsonValueKind.True Then
-                            result.Outcome = OutcomeForAnswer(True, licenseKey, countRevokeStrikes)
+                            result.Outcome = OnlineCheckOutcome.Valid
                             result.Status = ReadOptionalString(doc, "status")
                             result.GracePeriodEndsAt = ReadOptionalDateTime(doc, "grace_period_ends_at")
                             result.ExpiresAt = ReadOptionalDateTime(doc, "expires_at")
@@ -240,7 +242,9 @@ Public Class LICENSE
                         If validProp.ValueKind <> JsonValueKind.False Then Return result
 
                         ' サーバーが明示的に無効と回答した場合のみ失効へ向かう
-                        result.Outcome = OutcomeForAnswer(False, licenseKey, countRevokeStrikes)
+                        ' （期限切れとして扱うかは status も見て DecideLicenseUse が決める）
+                        result.Outcome = OnlineCheckOutcome.Revoked
+                        result.Status = ReadOptionalString(doc, "status")
                         Return result
                     End Using
                 End Using
@@ -252,28 +256,38 @@ Public Class LICENSE
     End Function
 
     ''' <summary>
-    ''' 「HTTP 200 かつ valid が真偽値」の答えを分類する。
+    ''' 起動時の確認で、オンライン確認の答えを「無効」回答の連続回数の記録（license.check）に当てる。
     '''
-    ''' 起動時の確認（countRevokeStrikes = True）:
-    '''   valid:true なら、それまでの「無効」回答の記録を破棄して Valid。
-    '''   valid:false なら記録に 1 を足し、連続回数が RevokeConfirmationCount に届いたら Revoked、届かなければ Unknown。
-    ''' ［ライセンス認証］でファイルを選んだとき（countRevokeStrikes = False）:
-    '''   記録には触れない（足しも破棄もしない）。valid:true なら Valid、valid:false なら Revoked
-    '''   （そのファイルを受けないだけで、登録済みのファイルは消さない。同じファイルを何度選んでも、
-    '''   起動時の失効の確定は進まない）。
+    ''' - valid:true（Valid）: それまでの記録を破棄し、そのまま返す。
+    ''' - valid:false（Revoked）のうち、期限切れとして扱わない答え（IsExpiredAnswer が False）:
+    '''   記録に 1 を足し、連続回数が RevokeConfirmationCount に届けばそのまま、届かなければ判定不能（Unknown）を返す。
+    ''' - valid:false のうち、期限切れとして扱う答え（IsExpiredAnswer。ファイルの期限の後か、status が expired）:
+    '''   記録に触れず（足しも破棄もしない）、そのまま返す（DecideLicenseUse が Expired にする）。
+    '''
+    ''' ［ライセンス認証］でファイルを選んだときは呼ばない（記録に触れず、valid:false は 1 回で受けない。
+    ''' そのファイルを受けないだけで、登録済みのファイルは消さない。同じファイルを何度選んでも、
+    ''' 起動時の失効の確定は進まない）。
     ''' </summary>
-    Private Shared Function OutcomeForAnswer(isValid As Boolean, licenseKey As String, countRevokeStrikes As Boolean) As OnlineCheckOutcome
-        If isValid Then
-            ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する（起動時の確認だけ）
-            If countRevokeStrikes Then ResetRevokeStrikes()
-            Return OnlineCheckOutcome.Valid
+    ''' <param name="online">CheckOnline の答え</param>
+    ''' <param name="licenseKey">ライセンスキー</param>
+    ''' <param name="today">今日（DecideLicenseUse に渡すのと同じ日）</param>
+    ''' <param name="fileExpiryDate">ライセンスファイルの期限</param>
+    ''' <returns>DecideLicenseUse に渡す答え</returns>
+    Private Shared Function ApplyRevokeStrikes(online As OnlineCheckResult, licenseKey As String, today As Date, fileExpiryDate As Date) As OnlineCheckResult
+        If online Is Nothing Then Return New OnlineCheckResult()
+
+        If online.Outcome = OnlineCheckOutcome.Valid Then
+            ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する
+            ResetRevokeStrikes()
+            Return online
         End If
 
-        ' ［ライセンス認証］の確認: 回数を進めず、そのファイルを受けない
-        If Not countRevokeStrikes Then Return OnlineCheckOutcome.Revoked
+        ' 判定不能と、期限切れとして扱う「無効」回答は、記録に触れない（判定と同じ条件で決める）
+        If online.Outcome <> OnlineCheckOutcome.Revoked OrElse IsExpiredAnswer(today, fileExpiryDate, online) Then Return online
 
-        If RecordRevokeStrike(licenseKey) >= RevokeConfirmationCount Then Return OnlineCheckOutcome.Revoked
-        Return OnlineCheckOutcome.Unknown
+        If RecordRevokeStrike(licenseKey) >= RevokeConfirmationCount Then Return online
+        ' 連続回数に届かない間は判定不能とする
+        Return New OnlineCheckResult()
     End Function
 
     ''' <summary>
@@ -373,11 +387,14 @@ Public Class LICENSE
         Usable = 0
         ''' <summary>ファイルの署名が違う・読めない</summary>
         InvalidFile
-        ''' <summary>サーバーが失効と答えた（連続回数に届いた）</summary>
+        ''' <summary>サーバーが失効と答えた（起動時は連続回数に届いた。期限切れとして扱う答えを除く）</summary>
         Revoked
         ''' <summary>オンライン確認は「使える」だが、ファイルの期限 + GraceDaysAfterFileExpiry 日を過ぎた（新しいファイルが要る）</summary>
         NewFileRequired
-        ''' <summary>オンライン確認が判定不能で、ファイルの期限を過ぎた</summary>
+        ''' <summary>
+        ''' オンライン確認が判定不能で、ファイルの期限を過ぎた。
+        ''' または、サーバーの「無効」の答えを期限切れとして扱った（IsExpiredAnswer）
+        ''' </summary>
         Expired
     End Enum
 
@@ -395,7 +412,9 @@ Public Class LICENSE
         Public Property FileUsableUntil As Date
         ''' <summary>支払いを確認できなかった（status が past_due）知らせを出すか</summary>
         Public Property NotifyPaymentPastDue As Boolean
-        ''' <summary>支払いの猶予の期限の日（grace_period_ends_at。無ければ Nothing）</summary>
+        ''' <summary>
+        ''' 支払いの猶予の期限の日（grace_period_ends_at の日と FileUsableUntil の早い方。grace_period_ends_at が無ければ Nothing）
+        ''' </summary>
         Public Property PaymentGraceEndsOn As Date?
         ''' <summary>ライセンスファイルの期限が過ぎている（GraceDaysAfterFileExpiry 日の内）知らせを出すか</summary>
         Public Property NotifyFileExpired As Boolean
@@ -421,15 +440,36 @@ Public Class LICENSE
     End Function
 
     ''' <summary>
+    ''' サーバーの「無効」の答え（HTTP 200 かつ valid:false）を、失効ではなく期限切れとして扱うかを返す
+    ''' （入力だけで答えが決まる。DecideLicenseUse の判定と、起動時に「無効」回答の連続回数を進めるか
+    ''' （ApplyRevokeStrikes）の両方で使う）。
+    '''
+    ''' 次のどちらかのとき True:
+    ''' - 今日がライセンスファイルの期限の日を過ぎている
+    ''' - 答えの status が expired（大文字と小文字を区別しない。無い・文字列でないときは当たらない）。
+    '''   自動更新でないライセンスは、ファイルの期限の日のうちにサーバーの expires_at を過ぎて、この答えになる
+    ''' </summary>
+    ''' <param name="today">今日（端末の日付）</param>
+    ''' <param name="fileExpiryDate">ライセンスファイルの期限</param>
+    ''' <param name="online">オンライン確認の結果（Nothing と、valid:false 以外の答えは False）</param>
+    Public Shared Function IsExpiredAnswer(today As Date, fileExpiryDate As Date, online As OnlineCheckResult) As Boolean
+        If online Is Nothing OrElse online.Outcome <> OnlineCheckOutcome.Revoked Then Return False
+        If today.Date > fileExpiryDate.Date Then Return True
+        Return String.Equals(online.Status, "expired", StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
     ''' 使えるかを決める（署名が正しいファイルについて。入力だけで答えが決まる）。
     '''
-    ''' - 失効 → 使えない（Revoked）
+    ''' - 失効 → 使えない（Revoked）。ただし、今日がファイルの期限の日を過ぎているか、status が expired の
+    '''   「無効」の答え（IsExpiredAnswer）は、期限切れ（Expired）とする（失効の文と、ファイルを消すかの問いを出さない）
     ''' - 使える → 今日がファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら使える。
     '''   それより後なら使えない（NewFileRequired）
     ''' - 判定不能 → 今日がファイルの期限の日までなら使える。過ぎていれば使えない（Expired）
     '''
     ''' 使えるときの知らせ（オンライン確認が「使える」と答えたときだけ）:
     ''' status が past_due なら支払いの知らせ、今日がファイルの期限の日を過ぎていれば新しいファイルの知らせ。
+    ''' 支払いの知らせの日は、猶予の期限の日と FileUsableUntil の早い方（アプリが使わせるのは FileUsableUntil まで）。
     ''' </summary>
     ''' <param name="today">今日（端末の日付）</param>
     ''' <param name="fileExpiryDate">ライセンスファイルの期限</param>
@@ -444,7 +484,12 @@ Public Class LICENSE
 
         Select Case outcome
             Case OnlineCheckOutcome.Revoked
-                decision.Verdict = LicenseVerdict.Revoked
+                If IsExpiredAnswer(todayDate, decision.FileExpiryDate, online) Then
+                    ' 期限が過ぎたファイル・期限切れのライセンスへの「無効」は、失効ではなく期限切れ
+                    decision.Verdict = LicenseVerdict.Expired
+                Else
+                    decision.Verdict = LicenseVerdict.Revoked
+                End If
 
             Case OnlineCheckOutcome.Valid
                 If todayDate <= decision.FileUsableUntil Then
@@ -453,7 +498,9 @@ Public Class LICENSE
                     If String.Equals(online.Status, "past_due", StringComparison.Ordinal) Then
                         decision.NotifyPaymentPastDue = True
                         If online.GracePeriodEndsAt.HasValue Then
-                            decision.PaymentGraceEndsOn = online.GracePeriodEndsAt.Value.Date
+                            ' アプリが使わせるのは FileUsableUntil までなので、それより後の日は知らせない
+                            Dim graceEndsOn = online.GracePeriodEndsAt.Value.Date
+                            decision.PaymentGraceEndsOn = If(graceEndsOn < decision.FileUsableUntil, graceEndsOn, decision.FileUsableUntil)
                         End If
                     End If
                 Else
@@ -478,7 +525,8 @@ Public Class LICENSE
     ''' <param name="licensePath">ライセンスファイルパス</param>
     ''' <param name="countRevokeStrikes">
     ''' 「無効」回答の連続回数を数えるか（起動時の確認は True、［ライセンス認証］でファイルを選んだときは False。
-    ''' False のときは valid:false を 1 回で失効の答えとし、そのファイルを受けない）
+    ''' False のときは valid:false を 1 回で失効の答えとし、そのファイルを受けない。
+    ''' どちらでも、期限切れとして扱う「無効」の答え（IsExpiredAnswer）は回数を進めず、期限切れとする）
     ''' </param>
     Public Shared Function CheckLicenseFile(licensePath As String, countRevokeStrikes As Boolean) As LicenseDecision
         Dim licenseKey As String = ""
@@ -489,8 +537,11 @@ Public Class LICENSE
             Return New LicenseDecision With {.Verdict = LicenseVerdict.InvalidFile, .ErrorMessage = errMsg}
         End If
 
-        Dim online = CheckOnline(licenseKey, countRevokeStrikes)
-        Dim decision = DecideLicenseUse(DateTime.Now.Date, expiryDate, online)
+        Dim todayDate = DateTime.Now.Date
+        Dim online = CheckOnline(licenseKey)
+        ' 起動時の確認だけが「無効」回答の連続回数を数える（期限切れとして扱う答えは数えない）
+        If countRevokeStrikes Then online = ApplyRevokeStrikes(online, licenseKey, todayDate, expiryDate)
+        Dim decision = DecideLicenseUse(todayDate, expiryDate, online)
         decision.ErrorMessage = DescribeVerdict(decision)
         Return decision
     End Function
@@ -543,10 +594,32 @@ Public Class LICENSE
     End Function
 
     ''' <summary>
-    ''' 日付を端末の地域の設定の短い日付の形にする
+    ''' 日付を、アプリの表示の言語（Thread.CurrentThread.CurrentUICulture。LocaleManager が決める）の
+    ''' 短い日付の形にする（知らせの文の言語と日付の形を合わせる）。
     ''' </summary>
     Private Shared Function FormatShortDate(value As Date) As String
-        Return value.ToString("d", CultureInfo.CurrentCulture)
+        Try
+            Return value.ToString("d", NoticeDateCulture(Thread.CurrentThread.CurrentUICulture))
+        Catch
+            Return value.ToString("d", CultureInfo.CurrentCulture)
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 知らせの日付の形に使うカルチャを返す。特定のカルチャ（ja-JP・pt-BR など）はそのまま使い、
+    ''' 中立のカルチャ（ja・en など）は CreateSpecificCulture で特定のカルチャ（ja-JP・en-US など）にする。
+    ''' 作れないとき（例外・中立か名前の無いカルチャになったとき）は、端末の地域の設定（CurrentCulture）にする。
+    ''' </summary>
+    Private Shared Function NoticeDateCulture(uiCulture As CultureInfo) As CultureInfo
+        Try
+            If uiCulture Is Nothing Then Return CultureInfo.CurrentCulture
+            If Not uiCulture.IsNeutralCulture AndAlso uiCulture.Name.Length > 0 Then Return uiCulture
+            Dim specific = CultureInfo.CreateSpecificCulture(uiCulture.Name)
+            If specific Is Nothing OrElse specific.IsNeutralCulture OrElse specific.Name.Length = 0 Then Return CultureInfo.CurrentCulture
+            Return specific
+        Catch
+            Return CultureInfo.CurrentCulture
+        End Try
     End Function
 #End Region
 

@@ -74,7 +74,7 @@ Public Class MenuStripLogics
                 If OpenFileDialog.ShowDialog() = DialogResult.OK Then
                     Dim licPath As String = OpenFileDialog.FileName
                     ' 「無効」回答の連続回数は数えない（数えるのは起動時の確認だけ）。
-                    ' valid:false ならこのファイルを受けず、失効の文を出すだけにする
+                    ' valid:false ならこのファイルを受けず、失効の文（期限の後か status が expired なら期限切れの文）を出すだけにする
                     Dim decision = LICENSE.CheckLicenseFile(licPath, False)
                     If decision.Verdict <> LICENSE.LicenseVerdict.Usable Then
                         MessageBox.Show(decision.ErrorMessage, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
