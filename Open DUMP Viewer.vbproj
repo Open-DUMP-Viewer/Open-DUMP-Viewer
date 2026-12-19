@@ -138,6 +138,12 @@
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
     <PackageReference Include="System.Data.Odbc" Version="11.0.1" />
     <PackageReference Include="System.Data.OleDb" Version="11.0.1" />
+    <!--
+      Microsoft.Data.SqlClient 8.0.0 の依存。SqlClient が求める 10.0.15 には既知の脆弱性
+      (GHSA-jhxf-6qff-p2jg) があり、NuGet Audit がビルドを止めるため、修正版を直接指定する。
+      SqlClient の更新でこの版以上が入るようになったら外す
+    -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <!-- WebView2 WPF DLL の WindowsBase バージョン競合警告を抑制 (WinForms アプリのため WPF DLL は不使用) -->

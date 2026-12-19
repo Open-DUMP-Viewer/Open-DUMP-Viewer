@@ -33,6 +33,11 @@
 - 対応文字セットの一覧に、そのほかの 1 バイト系の文字セットを加えました
 
 ### 依存関係
+- Microsoft.Data.SqlClient 7.1.2 → 8.0.0
+  - SQL Server への直接出力で、SQL Server 2005 には接続できなくなりました
+  - 推移的依存の Microsoft.Data.SqlClient.Extensions.Abstractions / Microsoft.Data.SqlClient.Internal.Logging / Microsoft.Data.SqlClient.SNI.runtime も 8.0.0、Microsoft.Extensions.Caching.Abstractions / Microsoft.Extensions.Caching.Memory / Microsoft.Extensions.DependencyInjection.Abstractions / Microsoft.Extensions.Logging.Abstractions / Microsoft.Extensions.Options / Microsoft.Extensions.Primitives / System.Threading.RateLimiting は 10.0.15 になります
+  - Microsoft.Bcl.Cryptography は 9.0.21 → 10.0.16 です。SqlClient 8.0.0 が求める 10.0.15 には既知の脆弱性があるため、修正版を直接指定しています
+  - Microsoft.IdentityModel.Abstractions / JsonWebTokens / Logging / Protocols / Protocols.OpenIdConnect / Tokens と System.IdentityModel.Tokens.Jwt は使われなくなり、同梱から外れました。代わりに System.Security.Cryptography.Pkcs 10.0.15 が入ります
 - Microsoft.Web.WebView2 1.0.4314.35 → 1.0.4370.26
 - System.Data.Odbc / System.Data.OleDb 11.0.0 → 11.0.1
   - 推移的依存の System.Configuration.ConfigurationManager / System.Diagnostics.EventLog / System.Diagnostics.PerformanceCounter / System.Security.Cryptography.ProtectedData も 11.0.1 になります
