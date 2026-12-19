@@ -495,7 +495,7 @@ Public Class LICENSE
                 If todayDate <= decision.FileUsableUntil Then
                     decision.Verdict = LicenseVerdict.Usable
                     decision.NotifyFileExpired = (todayDate > decision.FileExpiryDate)
-                    If String.Equals(online.Status, "past_due", StringComparison.Ordinal) Then
+                    If String.Equals(online.Status, "past_due", StringComparison.OrdinalIgnoreCase) Then
                         decision.NotifyPaymentPastDue = True
                         If online.GracePeriodEndsAt.HasValue Then
                             ' アプリが使わせるのは FileUsableUntil までなので、それより後の日は知らせない
