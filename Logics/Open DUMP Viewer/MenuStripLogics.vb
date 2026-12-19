@@ -75,7 +75,7 @@ Public Class MenuStripLogics
                 If OpenFileDialog.ShowDialog() = DialogResult.OK Then
                     Dim licPath As String = OpenFileDialog.FileName
                     ' 「無効」回答の連続回数は数えない（数えるのは起動時の確認だけ）。
-                    ' valid:false ならこのファイルを受けず、失効の文を出すだけにする。
+                    ' valid:false ならこのファイルを受けず、失効の文（期限の後か status が expired なら期限切れの文）を出すだけにする。
                     ' オンライン確認は最大 5 秒かかるので、その間は待ちカーソルを出す
                     Dim decision As LICENSE.LicenseDecision
                     Dim previousCursor = Cursor.Current
