@@ -213,11 +213,6 @@ Public Class Open_DUMP_Viewer
 
 #Region "ライセンス認証"
     ''' <summary>
-    ''' ライセンスの知らせ（支払い・ファイルの期限）を同じ起動で出したか
-    ''' </summary>
-    Private _licenseNoticeShown As Boolean = False
-
-    ''' <summary>
     ''' ライセンスを検証し、未認証の場合はユーザーに認証を促す。
     ''' 認証が完了するまでリトライし、キャンセル時は False を返す。
     ''' 使えるかは LICENSE.CheckLicenseFile（署名の検証 + オンライン確認）で決める。
@@ -236,7 +231,7 @@ Public Class Open_DUMP_Viewer
                 ' 起動時の確認だけが「無効」回答の連続回数を数える
                 Dim decision = LICENSE.CheckLicenseFile(statusPath, True)
                 If decision.Verdict = LICENSE.LicenseVerdict.Usable Then
-                    ShowLicenseNotice(decision)
+                    MenuStripLogics.ShowLicenseNotice(decision)
                     Return True
                 End If
                 lastError = decision.ErrorMessage
@@ -268,10 +263,10 @@ Public Class Open_DUMP_Viewer
 
                 If res = DialogResult.Yes Then
                     ' ファイルを選ばせて判定する（署名の検証 + オンライン確認）。
-                    ' 使えると判定したファイルだけが保存される。オンライン確認を重ねないよう、ここで再確認はしない
+                    ' 使えると判定したファイルだけが保存される。オンライン確認を重ねないよう、ここで再確認はしない。
+                    ' ライセンスの知らせは、保存したときに ライセンス認証ToolStripMenuItem が出す
                     Dim decision = MenuStripLogics.ライセンス認証ToolStripMenuItem()
                     If decision IsNot Nothing AndAlso decision.Verdict = LICENSE.LicenseVerdict.Usable Then
-                        ShowLicenseNotice(decision)
                         Return True
                     End If
                     ' 認証失敗 → ループ継続
@@ -287,17 +282,6 @@ Public Class Open_DUMP_Viewer
             Return False
         End Try
     End Function
-
-    ''' <summary>
-    ''' 起動時のライセンスの知らせを出す（止めない。OK だけ。同じ起動で 2 回は出さない）
-    ''' </summary>
-    Private Sub ShowLicenseNotice(decision As LICENSE.LicenseDecision)
-        If _licenseNoticeShown Then Return
-        Dim notice = LICENSE.BuildLicenseNotice(decision)
-        If String.IsNullOrEmpty(notice) Then Return
-        _licenseNoticeShown = True
-        MessageBox.Show(notice, Loc.S("Title_Warning"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
-    End Sub
 #End Region
 
 #Region "メニューイベント: ダンプファイル"
