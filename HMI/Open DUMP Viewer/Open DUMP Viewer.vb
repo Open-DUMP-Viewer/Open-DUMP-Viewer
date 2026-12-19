@@ -233,7 +233,8 @@ Public Class Open_DUMP_Viewer
 
             ' 既にライセンスが有効ならすぐに通過
             If File.Exists(statusPath) Then
-                Dim decision = LICENSE.CheckLicenseFile(statusPath)
+                ' 起動時の確認だけが「無効」回答の連続回数を数える
+                Dim decision = LICENSE.CheckLicenseFile(statusPath, True)
                 If decision.Verdict = LICENSE.LicenseVerdict.Usable Then
                     ShowLicenseNotice(decision)
                     Return True

@@ -157,12 +157,15 @@ Public Class LICENSE
     Public Enum OnlineCheckOutcome
         ''' <summary>
         ''' 判定できない（HTTP 200 以外・通信失敗・タイムアウト・読めない応答）。
-        ''' 「HTTP 200 かつ valid:false」でも、連続回数が RevokeConfirmationCount に届くまではここに入る。
+        ''' 起動時の確認では「HTTP 200 かつ valid:false」でも、連続回数が RevokeConfirmationCount に届くまではここに入る。
         ''' </summary>
         Unknown = 0
         ''' <summary>使える（HTTP 200 かつ valid:true）</summary>
         Valid
-        ''' <summary>失効（HTTP 200 かつ valid:false を RevokeConfirmationCount 回連続で受けた）</summary>
+        ''' <summary>
+        ''' 失効（HTTP 200 かつ valid:false）。起動時の確認では RevokeConfirmationCount 回連続で受けたとき、
+        ''' ［ライセンス認証］の確認（回数を数えない）では 1 回で入る。
+        ''' </summary>
         Revoked
     End Enum
 
@@ -184,10 +187,10 @@ Public Class LICENSE
     End Class
 
     ''' <summary>
-    ''' サーバーにライセンスキーの有効性を問い合わせ、答えを 3 つに分ける（起動時チェック）。
+    ''' サーバーにライセンスキーの有効性を問い合わせ、答えを 3 つに分ける。
     '''
-    ''' 失効（Revoked）とするのは「HTTP 200 かつ valid:false」を
-    ''' RevokeConfirmationCount 回連続で受け取った場合だけ。
+    ''' 「HTTP 200 かつ valid:false」の扱いは OutcomeForAnswer を参照
+    ''' （起動時の確認だけが「無効」回答の連続回数を数える）。
     ''' 404・429・5xx・通信失敗はいずれも「判定不能」（Unknown）とする
     ''' （API のルート未登録・プロキシによる遮断・サーバー障害と区別が付かず、
     ''' これらを失効として扱うと API 側の不具合が利用者の締め出しに直結するため）。
@@ -196,8 +199,11 @@ Public Class LICENSE
     ''' フォールバックするとキーが URL に載り、本改修の意味が無くなるため。
     ''' </summary>
     ''' <param name="licenseKey">検証するライセンスキー</param>
+    ''' <param name="countRevokeStrikes">
+    ''' 「無効」回答の連続回数を数えるか（起動時の確認は True、［ライセンス認証］でファイルを選んだときは False）
+    ''' </param>
     ''' <returns>答えの分類と、Valid のときは status・grace_period_ends_at・expires_at</returns>
-    Public Shared Function CheckOnline(licenseKey As String) As OnlineCheckResult
+    Public Shared Function CheckOnline(licenseKey As String, countRevokeStrikes As Boolean) As OnlineCheckResult
         Dim result As New OnlineCheckResult()
         Try
             Using client As New HttpClient()
@@ -224,9 +230,7 @@ Public Class LICENSE
                         If Not doc.TryGetProperty("valid", validProp) Then Return result
 
                         If validProp.ValueKind = JsonValueKind.True Then
-                            ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する
-                            ResetRevokeStrikes()
-                            result.Outcome = OnlineCheckOutcome.Valid
+                            result.Outcome = OutcomeForAnswer(True, licenseKey, countRevokeStrikes)
                             result.Status = ReadOptionalString(doc, "status")
                             result.GracePeriodEndsAt = ReadOptionalDateTime(doc, "grace_period_ends_at")
                             result.ExpiresAt = ReadOptionalDateTime(doc, "expires_at")
@@ -236,9 +240,7 @@ Public Class LICENSE
                         If validProp.ValueKind <> JsonValueKind.False Then Return result
 
                         ' サーバーが明示的に無効と回答した場合のみ失効へ向かう
-                        If RecordRevokeStrike(licenseKey) >= RevokeConfirmationCount Then
-                            result.Outcome = OnlineCheckOutcome.Revoked
-                        End If
+                        result.Outcome = OutcomeForAnswer(False, licenseKey, countRevokeStrikes)
                         Return result
                     End Using
                 End Using
@@ -247,6 +249,31 @@ Public Class LICENSE
             ' ネットワークエラー・タイムアウト・読めない応答 → 判定不能
             Return New OnlineCheckResult()
         End Try
+    End Function
+
+    ''' <summary>
+    ''' 「HTTP 200 かつ valid が真偽値」の答えを分類する。
+    '''
+    ''' 起動時の確認（countRevokeStrikes = True）:
+    '''   valid:true なら、それまでの「無効」回答の記録を破棄して Valid。
+    '''   valid:false なら記録に 1 を足し、連続回数が RevokeConfirmationCount に届いたら Revoked、届かなければ Unknown。
+    ''' ［ライセンス認証］でファイルを選んだとき（countRevokeStrikes = False）:
+    '''   記録には触れない（足しも破棄もしない）。valid:true なら Valid、valid:false なら Revoked
+    '''   （そのファイルを受けないだけで、登録済みのファイルは消さない。同じファイルを何度選んでも、
+    '''   起動時の失効の確定は進まない）。
+    ''' </summary>
+    Private Shared Function OutcomeForAnswer(isValid As Boolean, licenseKey As String, countRevokeStrikes As Boolean) As OnlineCheckOutcome
+        If isValid Then
+            ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する（起動時の確認だけ）
+            If countRevokeStrikes Then ResetRevokeStrikes()
+            Return OnlineCheckOutcome.Valid
+        End If
+
+        ' ［ライセンス認証］の確認: 回数を進めず、そのファイルを受けない
+        If Not countRevokeStrikes Then Return OnlineCheckOutcome.Revoked
+
+        If RecordRevokeStrike(licenseKey) >= RevokeConfirmationCount Then Return OnlineCheckOutcome.Revoked
+        Return OnlineCheckOutcome.Unknown
     End Function
 
     ''' <summary>
@@ -449,7 +476,11 @@ Public Class LICENSE
     ''' （起動時の確認と［ライセンス認証］でファイルを選んだときに使う）。
     ''' </summary>
     ''' <param name="licensePath">ライセンスファイルパス</param>
-    Public Shared Function CheckLicenseFile(licensePath As String) As LicenseDecision
+    ''' <param name="countRevokeStrikes">
+    ''' 「無効」回答の連続回数を数えるか（起動時の確認は True、［ライセンス認証］でファイルを選んだときは False。
+    ''' False のときは valid:false を 1 回で失効の答えとし、そのファイルを受けない）
+    ''' </param>
+    Public Shared Function CheckLicenseFile(licensePath As String, countRevokeStrikes As Boolean) As LicenseDecision
         Dim licenseKey As String = ""
         Dim expiryDate As DateTime
         Dim holder As String = ""
@@ -458,7 +489,7 @@ Public Class LICENSE
             Return New LicenseDecision With {.Verdict = LicenseVerdict.InvalidFile, .ErrorMessage = errMsg}
         End If
 
-        Dim online = CheckOnline(licenseKey)
+        Dim online = CheckOnline(licenseKey, countRevokeStrikes)
         Dim decision = DecideLicenseUse(DateTime.Now.Date, expiryDate, online)
         decision.ErrorMessage = DescribeVerdict(decision)
         Return decision

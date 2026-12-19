@@ -56,6 +56,8 @@ Public Class MenuStripLogics
     ''' <summary>
     ''' ライセンスファイルを選ばせ、署名の検証とオンライン確認で「使える」と判定したときだけ保存する。
     ''' 期限を過ぎて GraceDaysAfterFileExpiry 日の内のファイルは、オンライン確認が「使える」と答えたときだけ受ける。
+    ''' サーバーが「無効」（HTTP 200 かつ valid:false）と答えたファイルは受けない。このとき「無効」回答の
+    ''' 連続回数は進めず、登録済みのファイルも消さない。
     ''' </summary>
     ''' <returns>選んだファイルの判定。取り消し・エラーのときは Nothing</returns>
     Public Shared Function ライセンス認証ToolStripMenuItem() As LICENSE.LicenseDecision
@@ -71,7 +73,9 @@ Public Class MenuStripLogics
 
                 If OpenFileDialog.ShowDialog() = DialogResult.OK Then
                     Dim licPath As String = OpenFileDialog.FileName
-                    Dim decision = LICENSE.CheckLicenseFile(licPath)
+                    ' 「無効」回答の連続回数は数えない（数えるのは起動時の確認だけ）。
+                    ' valid:false ならこのファイルを受けず、失効の文を出すだけにする
+                    Dim decision = LICENSE.CheckLicenseFile(licPath, False)
                     If decision.Verdict <> LICENSE.LicenseVerdict.Usable Then
                         MessageBox.Show(decision.ErrorMessage, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
                         Return decision
