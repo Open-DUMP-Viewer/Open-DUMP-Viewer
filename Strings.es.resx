@@ -413,6 +413,11 @@ Archivos extraídos: {0}</value>
     <value>Esta licencia ha sido revocada por el servidor. Por favor, obtenga una nueva licencia.
 ¿Desea abrir el diálogo de activación de licencia?</value>
   </data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>Esta licencia ha sido revocada por el servidor. Por favor, obtenga una nueva licencia.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>La fecha de expiración del archivo de licencia ({0}) ha pasado. Por favor, obtenga un nuevo archivo de licencia en el portal.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>No se pudo confirmar su pago. La licencia se puede seguir usando hasta el {0}. Por favor, cambie el método de pago en el portal.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>No se pudo confirmar su pago. Por favor, cambie el método de pago en el portal.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>La fecha de expiración del archivo de licencia ({0}) ha pasado. A más tardar el {1}, obtenga un nuevo archivo de licencia en el portal y cárguelo con [Activación de licencia].</value></data>
   <data name="Help_FormTitle" xml:space="preserve"><value>Ayuda - Open DUMP Viewer for Oracle database</value></data>
   <data name="Help_Back" xml:space="preserve"><value>Atrás</value></data>
   <data name="Help_Forward" xml:space="preserve"><value>Adelante</value></data>

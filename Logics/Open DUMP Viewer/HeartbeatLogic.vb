@@ -38,11 +38,12 @@ Public Class HeartbeatLogic
             Dim statusPath = Path.Combine(appData, "license.status")
             If Not File.Exists(statusPath) Then Return
 
+            ' 署名が正しく、ファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら送る
+            ' （期限を過ぎて猶予の内の端末も記録するため。heartbeat は使えるかの判定に使わず、
+            '   heartbeat のためにオンライン確認を増やさない）
             Dim licenseKey As String = ""
-            Dim expiryDate As DateTime
             Dim holder As String = ""
-            Dim errMsg As String = ""
-            If Not LICENSE.VerifyLicenseFile(statusPath, licenseKey, expiryDate, holder, errMsg) Then
+            If Not LICENSE.TryReadLicenseWithinGrace(statusPath, licenseKey, holder) Then
                 Return ' ライセンスが無効なら送信しない
             End If
 

@@ -449,6 +449,11 @@ https://www.odv.dev/
   <data name="License_VerifyError" xml:space="preserve"><value>Ошибка проверки: {0}</value></data>
   <data name="License_RevokedByServer" xml:space="preserve"><value>Эта лицензия была отозвана сервером. Получите новую лицензию.
 Открыть диалог активации лицензии?</value></data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>Эта лицензия была отозвана сервером. Получите новую лицензию.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>Срок действия файла лицензии ({0}) истёк. Получите новый файл лицензии на портале.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>Не удалось подтвердить оплату. Лицензией можно пользоваться до {0} включительно. Измените способ оплаты на портале.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Не удалось подтвердить оплату. Измените способ оплаты на портале.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>Срок действия файла лицензии ({0}) истёк. Не позднее {1} получите новый файл лицензии на портале и загрузите его через [Активация лицензии].</value></data>
 
   <!-- ========== Help Viewer (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Справка - Open DUMP Viewer for Oracle database</value></data>

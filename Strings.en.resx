@@ -452,6 +452,11 @@ Rows that could not be written: {1} (unsafe file name or write failure)</value><
   <data name="License_VerifyError" xml:space="preserve"><value>Verification error: {0}</value></data>
   <data name="License_RevokedByServer" xml:space="preserve"><value>This license has been revoked by the server. Please obtain a new license.
 Would you like to open the license activation dialog?</value></data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>This license has been revoked by the server. Please obtain a new license.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>The license file expiry date ({0}) has passed. Please obtain a new license file from the portal.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>Your payment could not be confirmed. The license remains usable until {0}. Please change your payment method in the portal.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Your payment could not be confirmed. Please change your payment method in the portal.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>The license file expiry date ({0}) has passed. By {1}, please obtain a new license file from the portal and load it with [License Activation].</value></data>
 
   <!-- ========== Help Viewer (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Help - Open DUMP Viewer for Oracle database</value></data>

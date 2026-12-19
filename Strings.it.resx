@@ -443,6 +443,11 @@ File estratti: {0}</value>
     <value>Questa licenza è stata revocata dal server. Ottenere una nuova licenza.
 Aprire la finestra di attivazione della licenza?</value>
   </data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>Questa licenza è stata revocata dal server. Ottenere una nuova licenza.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>La data di scadenza del file di licenza ({0}) è stata superata. Ottenere un nuovo file di licenza dal portale.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>Impossibile confermare il pagamento. La licenza resta utilizzabile fino al {0}. Modificare il metodo di pagamento nel portale.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Impossibile confermare il pagamento. Modificare il metodo di pagamento nel portale.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>La data di scadenza del file di licenza ({0}) è stata superata. Entro il {1}, ottenere un nuovo file di licenza dal portale e caricarlo con [Attivazione licenza].</value></data>
   <!-- Help -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Guida - Open DUMP Viewer for Oracle database</value></data>
   <data name="Help_Back" xml:space="preserve"><value>Indietro</value></data>

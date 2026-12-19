@@ -1,4 +1,6 @@
+Imports System.Globalization
 Imports System.IO
+Imports System.Net
 Imports System.Net.Http
 Imports System.Security.Cryptography
 Imports System.Text
@@ -41,15 +43,17 @@ Public Class LICENSE
 
 #Region "ライセンス検証メイン処理"
     ''' <summary>
-    ''' ライセンスファイル（フラットJSON+署名）を検証し、情報を抽出
+    ''' ライセンスファイル（フラットJSON+署名）の署名を検証し、情報を抽出する。
+    ''' 有効期限はここでは判定しない（期限が過ぎていても、署名が正しければ True を返す）。
+    ''' 使えるかの判定は CheckLicenseFile / DecideLicenseUse で行う。
     ''' </summary>
     ''' <param name="licensePath">ライセンスファイルパス</param>
     ''' <param name="licenseKey">[out] ライセンスキー</param>
     ''' <param name="expiryDate">[out] 有効期限</param>
     ''' <param name="holder">[out] 使用者名（企業名 or 個人名）</param>
     ''' <param name="errMsg">[out] エラー内容</param>
-    ''' <returns>有効な場合True</returns>
-    Public Shared Function VerifyLicenseFile(licensePath As String, ByRef licenseKey As String, ByRef expiryDate As DateTime, ByRef holder As String, ByRef errMsg As String) As Boolean
+    ''' <returns>署名が正しく、中身を読めた場合True</returns>
+    Public Shared Function VerifyLicenseSignature(licensePath As String, ByRef licenseKey As String, ByRef expiryDate As DateTime, ByRef holder As String, ByRef errMsg As String) As Boolean
         licenseKey = "" : expiryDate = Date.MinValue : holder = "" : errMsg = ""
         Try
             Dim jsonText = File.ReadAllText(licensePath, Encoding.UTF8)
@@ -91,7 +95,6 @@ Public Class LICENSE
             holder = hd
 
             If Not DateTime.TryParse(ea, expiryDate) Then errMsg = Loc.S("License_ExpiryParseFailed") : Return False
-            If DateTime.Now.Date > expiryDate.Date Then errMsg = Loc.S("License_Expired") : Return False
             Return True
         Catch ex As Exception
             errMsg = Loc.SF("License_VerifyError", ex.Message)
@@ -149,20 +152,53 @@ Public Class LICENSE
     Private Const RevokeConfirmationCount As Integer = 2
 
     ''' <summary>
-    ''' サーバーにライセンスキーの有効性を問い合わせる（起動時チェック）。
-    ''' 
-    ''' 失効と判断するのは「HTTP 200 かつ valid:false」を
+    ''' オンライン確認（/licenses/check）の答えの分類
+    ''' </summary>
+    Public Enum OnlineCheckOutcome
+        ''' <summary>
+        ''' 判定できない（HTTP 200 以外・通信失敗・タイムアウト・読めない応答）。
+        ''' 「HTTP 200 かつ valid:false」でも、連続回数が RevokeConfirmationCount に届くまではここに入る。
+        ''' </summary>
+        Unknown = 0
+        ''' <summary>使える（HTTP 200 かつ valid:true）</summary>
+        Valid
+        ''' <summary>失効（HTTP 200 かつ valid:false を RevokeConfirmationCount 回連続で受けた）</summary>
+        Revoked
+    End Enum
+
+    ''' <summary>
+    ''' オンライン確認の結果。起動のたびに問い合わせ、結果を保存して後で使うことはしない。
+    ''' </summary>
+    Public NotInheritable Class OnlineCheckResult
+        ''' <summary>答えの分類</summary>
+        Public Property Outcome As OnlineCheckOutcome = OnlineCheckOutcome.Unknown
+        ''' <summary>status（Valid のときだけ読む。無い・文字列でないときは Nothing）</summary>
+        Public Property Status As String
+        ''' <summary>grace_period_ends_at（Valid のときだけ読む。無い・日時として読めないときは Nothing）</summary>
+        Public Property GracePeriodEndsAt As DateTime?
+        ''' <summary>
+        ''' expires_at（Valid のときだけ読む。無い・日時として読めないときは Nothing）。
+        ''' 使えるかの判定には使わない（判定は手元のライセンスファイルの期限で行う）。
+        ''' </summary>
+        Public Property ExpiresAt As DateTime?
+    End Class
+
+    ''' <summary>
+    ''' サーバーにライセンスキーの有効性を問い合わせ、答えを 3 つに分ける（起動時チェック）。
+    '''
+    ''' 失効（Revoked）とするのは「HTTP 200 かつ valid:false」を
     ''' RevokeConfirmationCount 回連続で受け取った場合だけ。
-    ''' 404・429・5xx・通信失敗はいずれも「判定不能」として許容する
+    ''' 404・429・5xx・通信失敗はいずれも「判定不能」（Unknown）とする
     ''' （API のルート未登録・プロキシによる遮断・サーバー障害と区別が付かず、
     ''' これらを失効として扱うと API 側の不具合が利用者の締め出しに直結するため）。
-    ''' 
+    '''
     ''' 旧 GET エンドポイントへのフォールバックは行わない。
     ''' フォールバックするとキーが URL に載り、本改修の意味が無くなるため。
     ''' </summary>
     ''' <param name="licenseKey">検証するライセンスキー</param>
-    ''' <returns>使用を継続してよい場合True、失効が確定した場合False</returns>
-    Public Shared Function VerifyOnline(licenseKey As String) As Boolean
+    ''' <returns>答えの分類と、Valid のときは status・grace_period_ends_at・expires_at</returns>
+    Public Shared Function CheckOnline(licenseKey As String) As OnlineCheckResult
+        Dim result As New OnlineCheckResult()
         Try
             Using client As New HttpClient()
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("Open-DUMP-Viewer")
@@ -174,32 +210,66 @@ Public Class LICENSE
                     task.Wait()
                     Dim response = task.Result
 
-                    ' 200 以外は判定不能として許容する
-                    If Not response.IsSuccessStatusCode Then Return True
+                    ' HTTP 200 以外は判定不能
+                    If response.StatusCode <> HttpStatusCode.OK Then Return result
 
                     Dim bodyTask = response.Content.ReadAsStringAsync()
                     bodyTask.Wait()
-                    Dim doc = JsonDocument.Parse(bodyTask.Result).RootElement
+                    Using bodyDoc = JsonDocument.Parse(bodyTask.Result)
+                        Dim doc = bodyDoc.RootElement
+                        If doc.ValueKind <> JsonValueKind.Object Then Return result
 
-                    ' valid プロパティが無い・真偽値でない場合は許容
-                    Dim validProp As JsonElement
-                    If Not doc.TryGetProperty("valid", validProp) Then Return True
-                    If validProp.ValueKind <> JsonValueKind.True AndAlso validProp.ValueKind <> JsonValueKind.False Then Return True
+                        ' valid プロパティが無い・真偽値でない場合は判定不能
+                        Dim validProp As JsonElement
+                        If Not doc.TryGetProperty("valid", validProp) Then Return result
 
-                    If validProp.GetBoolean() Then
-                        ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する
-                        ResetRevokeStrikes()
-                        Return True
-                    End If
+                        If validProp.ValueKind = JsonValueKind.True Then
+                            ' 有効と確認できたので、それまでの「無効」回答の記録を破棄する
+                            ResetRevokeStrikes()
+                            result.Outcome = OnlineCheckOutcome.Valid
+                            result.Status = ReadOptionalString(doc, "status")
+                            result.GracePeriodEndsAt = ReadOptionalDateTime(doc, "grace_period_ends_at")
+                            result.ExpiresAt = ReadOptionalDateTime(doc, "expires_at")
+                            Return result
+                        End If
 
-                    ' サーバーが明示的に無効と回答した場合のみ失効へ向かう
-                    Return RecordRevokeStrike(licenseKey) < RevokeConfirmationCount
+                        If validProp.ValueKind <> JsonValueKind.False Then Return result
+
+                        ' サーバーが明示的に無効と回答した場合のみ失効へ向かう
+                        If RecordRevokeStrike(licenseKey) >= RevokeConfirmationCount Then
+                            result.Outcome = OnlineCheckOutcome.Revoked
+                        End If
+                        Return result
+                    End Using
                 End Using
             End Using
         Catch
-            ' ネットワークエラー・タイムアウト → オフライン環境として許容
-            Return True
+            ' ネットワークエラー・タイムアウト・読めない応答 → 判定不能
+            Return New OnlineCheckResult()
         End Try
+    End Function
+
+    ''' <summary>
+    ''' JSON オブジェクトの文字列プロパティを読む（無い・文字列でないときは Nothing）
+    ''' </summary>
+    Private Shared Function ReadOptionalString(obj As JsonElement, name As String) As String
+        Dim prop As JsonElement
+        If obj.TryGetProperty(name, prop) AndAlso prop.ValueKind = JsonValueKind.String Then
+            Return prop.GetString()
+        End If
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' JSON オブジェクトの日時プロパティを読む（無い・日時として読めないときは Nothing）。
+    ''' 時差付き（例: 末尾 Z）の値は端末の時刻に直す。
+    ''' </summary>
+    Private Shared Function ReadOptionalDateTime(obj As JsonElement, name As String) As DateTime?
+        Dim rawValue = ReadOptionalString(obj, name)
+        If String.IsNullOrEmpty(rawValue) Then Return Nothing
+        Dim value As DateTime
+        If DateTime.TryParse(rawValue, CultureInfo.InvariantCulture, DateTimeStyles.None, value) Then Return value
+        Return Nothing
     End Function
 
     ''' <summary>
@@ -259,9 +329,200 @@ Public Class LICENSE
     End Sub
 #End Region
 
+#Region "使えるかの判定"
+    ''' <summary>
+    ''' ライセンスファイルの期限を過ぎても使い続けられる日数（オンライン確認が「使える」と答えたときだけ）。
+    ''' サーバーの支払いの失敗の猶予（設計書 20-15 の 7 日）と同じ値。
+    ''' 自動更新の後、新しいライセンスファイルを読み込むまでの間もこの日数の内なら使える。
+    ''' 端末に偽のサーバーを立てて「使える」と答えさせても、ファイルの期限からこの日数より後は使えない。
+    ''' </summary>
+    Public Const GraceDaysAfterFileExpiry As Integer = 7
+
+    ''' <summary>
+    ''' 使えるかの判定の答え
+    ''' </summary>
+    Public Enum LicenseVerdict
+        ''' <summary>使える</summary>
+        Usable = 0
+        ''' <summary>ファイルの署名が違う・読めない</summary>
+        InvalidFile
+        ''' <summary>サーバーが失効と答えた（連続回数に届いた）</summary>
+        Revoked
+        ''' <summary>オンライン確認は「使える」だが、ファイルの期限 + GraceDaysAfterFileExpiry 日を過ぎた（新しいファイルが要る）</summary>
+        NewFileRequired
+        ''' <summary>オンライン確認が判定不能で、ファイルの期限を過ぎた</summary>
+        Expired
+    End Enum
+
+    ''' <summary>
+    ''' 使えるかの判定の結果
+    ''' </summary>
+    Public NotInheritable Class LicenseDecision
+        ''' <summary>判定の答え</summary>
+        Public Property Verdict As LicenseVerdict
+        ''' <summary>使えないときの理由の文（License_VerifyFailed の {0} と、認証失敗の表示に使う）</summary>
+        Public Property ErrorMessage As String = ""
+        ''' <summary>ライセンスファイルの期限の日</summary>
+        Public Property FileExpiryDate As Date
+        ''' <summary>オンライン確認が「使える」と答えたときに使える最後の日（期限の日 + GraceDaysAfterFileExpiry 日）</summary>
+        Public Property FileUsableUntil As Date
+        ''' <summary>支払いを確認できなかった（status が past_due）知らせを出すか</summary>
+        Public Property NotifyPaymentPastDue As Boolean
+        ''' <summary>支払いの猶予の期限の日（grace_period_ends_at。無ければ Nothing）</summary>
+        Public Property PaymentGraceEndsOn As Date?
+        ''' <summary>ライセンスファイルの期限が過ぎている（GraceDaysAfterFileExpiry 日の内）知らせを出すか</summary>
+        Public Property NotifyFileExpired As Boolean
+    End Class
+
+    ''' <summary>
+    ''' ライセンスファイルの期限の日から、オンライン確認が「使える」と答えたときに使える最後の日を返す
+    ''' （期限の日 + GraceDaysAfterFileExpiry 日）。
+    ''' </summary>
+    Public Shared Function GetFileUsableUntil(fileExpiryDate As Date) As Date
+        Dim expiry = fileExpiryDate.Date
+        ' 期限が DateTime の上限に近いときに AddDays があふれないようにする
+        If expiry > Date.MaxValue.Date.AddDays(-GraceDaysAfterFileExpiry) Then Return Date.MaxValue.Date
+        Return expiry.AddDays(GraceDaysAfterFileExpiry)
+    End Function
+
+    ''' <summary>
+    ''' 今日がライセンスファイルの期限の日 + GraceDaysAfterFileExpiry 日までかを返す。
+    ''' heartbeat の送信と、状態の行の名義の表示に使う（使えるかの判定には使わない）。
+    ''' </summary>
+    Public Shared Function IsWithinFileGrace(today As Date, fileExpiryDate As Date) As Boolean
+        Return today.Date <= GetFileUsableUntil(fileExpiryDate)
+    End Function
+
+    ''' <summary>
+    ''' 使えるかを決める（署名が正しいファイルについて。入力だけで答えが決まる）。
+    '''
+    ''' - 失効 → 使えない（Revoked）
+    ''' - 使える → 今日がファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら使える。
+    '''   それより後なら使えない（NewFileRequired）
+    ''' - 判定不能 → 今日がファイルの期限の日までなら使える。過ぎていれば使えない（Expired）
+    '''
+    ''' 使えるときの知らせ（オンライン確認が「使える」と答えたときだけ）:
+    ''' status が past_due なら支払いの知らせ、今日がファイルの期限の日を過ぎていれば新しいファイルの知らせ。
+    ''' </summary>
+    ''' <param name="today">今日（端末の日付）</param>
+    ''' <param name="fileExpiryDate">ライセンスファイルの期限</param>
+    ''' <param name="online">オンライン確認の結果（Nothing は判定不能とみなす）</param>
+    Public Shared Function DecideLicenseUse(today As Date, fileExpiryDate As Date, online As OnlineCheckResult) As LicenseDecision
+        Dim decision As New LicenseDecision With {
+            .FileExpiryDate = fileExpiryDate.Date,
+            .FileUsableUntil = GetFileUsableUntil(fileExpiryDate)
+        }
+        Dim todayDate = today.Date
+        Dim outcome = If(online Is Nothing, OnlineCheckOutcome.Unknown, online.Outcome)
+
+        Select Case outcome
+            Case OnlineCheckOutcome.Revoked
+                decision.Verdict = LicenseVerdict.Revoked
+
+            Case OnlineCheckOutcome.Valid
+                If todayDate <= decision.FileUsableUntil Then
+                    decision.Verdict = LicenseVerdict.Usable
+                    decision.NotifyFileExpired = (todayDate > decision.FileExpiryDate)
+                    If String.Equals(online.Status, "past_due", StringComparison.Ordinal) Then
+                        decision.NotifyPaymentPastDue = True
+                        If online.GracePeriodEndsAt.HasValue Then
+                            decision.PaymentGraceEndsOn = online.GracePeriodEndsAt.Value.Date
+                        End If
+                    End If
+                Else
+                    decision.Verdict = LicenseVerdict.NewFileRequired
+                End If
+
+            Case Else
+                If todayDate <= decision.FileExpiryDate Then
+                    decision.Verdict = LicenseVerdict.Usable
+                Else
+                    decision.Verdict = LicenseVerdict.Expired
+                End If
+        End Select
+
+        Return decision
+    End Function
+
+    ''' <summary>
+    ''' ライセンスファイルの署名を確かめ、オンライン確認をして、使えるかを決める
+    ''' （起動時の確認と［ライセンス認証］でファイルを選んだときに使う）。
+    ''' </summary>
+    ''' <param name="licensePath">ライセンスファイルパス</param>
+    Public Shared Function CheckLicenseFile(licensePath As String) As LicenseDecision
+        Dim licenseKey As String = ""
+        Dim expiryDate As DateTime
+        Dim holder As String = ""
+        Dim errMsg As String = ""
+        If Not VerifyLicenseSignature(licensePath, licenseKey, expiryDate, holder, errMsg) Then
+            Return New LicenseDecision With {.Verdict = LicenseVerdict.InvalidFile, .ErrorMessage = errMsg}
+        End If
+
+        Dim online = CheckOnline(licenseKey)
+        Dim decision = DecideLicenseUse(DateTime.Now.Date, expiryDate, online)
+        decision.ErrorMessage = DescribeVerdict(decision)
+        Return decision
+    End Function
+
+    ''' <summary>
+    ''' 署名が正しく、今日がファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら、キーと名義を返す
+    ''' （オンライン確認はしない。heartbeat の送信と、状態の行の名義の表示に使う）。
+    ''' </summary>
+    Public Shared Function TryReadLicenseWithinGrace(licensePath As String, ByRef licenseKey As String, ByRef holder As String) As Boolean
+        Dim expiryDate As DateTime
+        Dim errMsg As String = ""
+        If Not VerifyLicenseSignature(licensePath, licenseKey, expiryDate, holder, errMsg) Then Return False
+        Return IsWithinFileGrace(DateTime.Now.Date, expiryDate)
+    End Function
+
+    ''' <summary>
+    ''' 使えないときの理由の文を返す（使えるときは空）
+    ''' </summary>
+    Private Shared Function DescribeVerdict(decision As LicenseDecision) As String
+        Select Case decision.Verdict
+            Case LicenseVerdict.Revoked
+                Return Loc.S("License_RevokedByServerNoPrompt")
+            Case LicenseVerdict.NewFileRequired
+                Return Loc.SF("License_NewFileRequired", FormatShortDate(decision.FileExpiryDate))
+            Case LicenseVerdict.Expired
+                Return Loc.S("License_Expired")
+            Case Else
+                Return ""
+        End Select
+    End Function
+
+    ''' <summary>
+    ''' 起動時に出す知らせの文を返す（出すものが無いときは空）。
+    ''' 支払いの知らせとファイルの期限の知らせの両方に当たるときは、2 つを 1 つの文に並べる。
+    ''' </summary>
+    Public Shared Function BuildLicenseNotice(decision As LicenseDecision) As String
+        If decision Is Nothing OrElse decision.Verdict <> LicenseVerdict.Usable Then Return ""
+        Dim parts As New List(Of String)
+        If decision.NotifyPaymentPastDue Then
+            If decision.PaymentGraceEndsOn.HasValue Then
+                parts.Add(Loc.SF("License_PaymentPastDue", FormatShortDate(decision.PaymentGraceEndsOn.Value)))
+            Else
+                parts.Add(Loc.S("License_PaymentPastDueNoDate"))
+            End If
+        End If
+        If decision.NotifyFileExpired Then
+            parts.Add(Loc.SF("License_FileExpiredInGrace", FormatShortDate(decision.FileExpiryDate), FormatShortDate(decision.FileUsableUntil)))
+        End If
+        Return String.Join(Environment.NewLine & Environment.NewLine, parts)
+    End Function
+
+    ''' <summary>
+    ''' 日付を端末の地域の設定の短い日付の形にする
+    ''' </summary>
+    Private Shared Function FormatShortDate(value As Date) As String
+        Return value.ToString("d", CultureInfo.CurrentCulture)
+    End Function
+#End Region
+
 #Region "ライセンス情報取得"
     ''' <summary>
-    ''' 現在のライセンスファイルからHolder（使用者名/企業名）を取得
+    ''' 現在のライセンスファイルからHolder（使用者名/企業名）を取得。
+    ''' 署名が正しく、今日がファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら返す（オンライン確認はしない）。
     ''' </summary>
     Public Shared Function GetLicenseHolder() As String
         Try
@@ -269,10 +530,8 @@ Public Class LICENSE
             Dim statusPath = Path.Combine(appData, "license.status")
             If Not File.Exists(statusPath) Then Return ""
             Dim licenseKey As String = ""
-            Dim expiryDate As DateTime
             Dim holder As String = ""
-            Dim errMsg As String = ""
-            If LICENSE.VerifyLicenseFile(statusPath, licenseKey, expiryDate, holder, errMsg) Then
+            If TryReadLicenseWithinGrace(statusPath, licenseKey, holder) Then
                 Return holder
             End If
             Return ""

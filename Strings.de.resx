@@ -413,6 +413,11 @@ Extrahierte Dateien: {0}</value>
     <value>Diese Lizenz wurde vom Server widerrufen. Bitte erwerben Sie eine neue Lizenz.
 Möchten Sie den Lizenzaktivierungsdialog öffnen?</value>
   </data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>Diese Lizenz wurde vom Server widerrufen. Bitte erwerben Sie eine neue Lizenz.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>Das Ablaufdatum der Lizenzdatei ({0}) ist überschritten. Bitte rufen Sie eine neue Lizenzdatei im Portal ab.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>Ihre Zahlung konnte nicht bestätigt werden. Die Lizenz bleibt bis {0} nutzbar. Bitte ändern Sie die Zahlungsmethode im Portal.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Ihre Zahlung konnte nicht bestätigt werden. Bitte ändern Sie die Zahlungsmethode im Portal.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>Das Ablaufdatum der Lizenzdatei ({0}) ist überschritten. Bitte rufen Sie bis {1} eine neue Lizenzdatei im Portal ab und lesen Sie sie über [Lizenzaktivierung] ein.</value></data>
   <data name="Help_FormTitle" xml:space="preserve"><value>Hilfe - Open DUMP Viewer for Oracle database</value></data>
   <data name="Help_Back" xml:space="preserve"><value>Zurück</value></data>
   <data name="Help_Forward" xml:space="preserve"><value>Vorwärts</value></data>

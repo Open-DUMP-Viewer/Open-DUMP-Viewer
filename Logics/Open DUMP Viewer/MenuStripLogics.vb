@@ -53,7 +53,12 @@ Public Class MenuStripLogics
 
 
 
-    Public Shared Sub ライセンス認証ToolStripMenuItem()
+    ''' <summary>
+    ''' ライセンスファイルを選ばせ、署名の検証とオンライン確認で「使える」と判定したときだけ保存する。
+    ''' 期限を過ぎて GraceDaysAfterFileExpiry 日の内のファイルは、オンライン確認が「使える」と答えたときだけ受ける。
+    ''' </summary>
+    ''' <returns>選んだファイルの判定。取り消し・エラーのときは Nothing</returns>
+    Public Shared Function ライセンス認証ToolStripMenuItem() As LICENSE.LicenseDecision
         Try
             Using OpenFileDialog As New OpenFileDialog
                 OpenFileDialog.Title = Loc.S("License_FileDialogTitle")
@@ -66,13 +71,10 @@ Public Class MenuStripLogics
 
                 If OpenFileDialog.ShowDialog() = DialogResult.OK Then
                     Dim licPath As String = OpenFileDialog.FileName
-                    Dim licenseKey As String = String.Empty
-                    Dim expiryDate As DateTime
-                    Dim holder As String = String.Empty
-                    Dim errMsg As String = String.Empty
-                    If Not LICENSE.VerifyLicenseFile(licPath, licenseKey, expiryDate, holder, errMsg) Then
-                        MessageBox.Show(errMsg, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        Return
+                    Dim decision = LICENSE.CheckLicenseFile(licPath)
+                    If decision.Verdict <> LICENSE.LicenseVerdict.Usable Then
+                        MessageBox.Show(decision.ErrorMessage, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
+                        Return decision
                     End If
                     ' 認証成功時はAppDataにそのまま保存
                     Dim appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenDUMPViewer")
@@ -82,11 +84,13 @@ Public Class MenuStripLogics
                     MessageBox.Show(Loc.S("License_Success"), Loc.S("Title_AuthSuccess"), MessageBoxButtons.OK, MessageBoxIcon.Information)
                     ' ステータスバーにHolder名を反映
                     COMMON.ReSet_StatusLavel()
+                    Return decision
                 End If
 
             End Using
         Catch ex As Exception
             MessageBox.Show(Loc.SF("License_AuthError", ex.Message), Loc.S("Title_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
-    End Sub
+        Return Nothing
+    End Function
 End Class
