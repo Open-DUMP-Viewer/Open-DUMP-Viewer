@@ -449,6 +449,11 @@ Arquivos extraídos: {0}</value></data>
   <data name="License_VerifyError" xml:space="preserve"><value>Erro de verificação: {0}</value></data>
   <data name="License_RevokedByServer" xml:space="preserve"><value>Esta licença foi revogada pelo servidor. Por favor, obtenha uma nova licença.
 Deseja abrir o diálogo de ativação de licença?</value></data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>Esta licença foi revogada pelo servidor. Por favor, obtenha uma nova licença.</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>A data de expiração do arquivo de licença ({0}) já passou. Por favor, obtenha um novo arquivo de licença no portal.</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>Não foi possível confirmar seu pagamento. A licença pode continuar sendo usada até {0}. Por favor, altere a forma de pagamento no portal.</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Não foi possível confirmar seu pagamento. Por favor, altere a forma de pagamento no portal.</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>A data de expiração do arquivo de licença ({0}) já passou. Até {1}, obtenha um novo arquivo de licença no portal e carregue-o em [Ativação de licença].</value></data>
 
   <!-- ========== Help Viewer (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Ajuda - Open DUMP Viewer for Oracle database</value></data>

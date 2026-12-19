@@ -215,6 +215,7 @@ Public Class Open_DUMP_Viewer
     ''' <summary>
     ''' ライセンスを検証し、未認証の場合はユーザーに認証を促す。
     ''' 認証が完了するまでリトライし、キャンセル時は False を返す。
+    ''' 使えるかは LICENSE.CheckLicenseFile（署名の検証 + オンライン確認）で決める。
     ''' </summary>
     ''' <returns>認証成功なら True、アプリ終了すべき場合は False</returns>
     Private Function CheckAndActivateLicense() As Boolean
@@ -222,26 +223,28 @@ Public Class Open_DUMP_Viewer
             Dim appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenDUMPViewer")
             Dim statusPath = Path.Combine(appData, "license.status")
 
+            ' 登録済みのファイルが使えないときの理由（認証ループの文に出す）
+            Dim lastError As String = String.Empty
+
             ' 既にライセンスが有効ならすぐに通過
             If File.Exists(statusPath) Then
-                Dim licenseKey As String = String.Empty
-                Dim expiryDate As DateTime
-                Dim holder As String = String.Empty
-                Dim errMsg As String = String.Empty
-                If LICENSE.VerifyLicenseFile(statusPath, licenseKey, expiryDate, holder, errMsg) Then
-                    ' オンライン検証（サーバー到達不可時は許容）
-                    If Not LICENSE.VerifyOnline(licenseKey) Then
-                        ' サーバーが無効と返した → ライセンスファイルを削除して再認証へ
-                        Dim res = MessageBox.Show(Loc.S("License_RevokedByServer"), Loc.S("License_Required"),
-                                                  MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
-                        If res = DialogResult.Yes Then
-                            Try : File.Delete(statusPath) : Catch : End Try
-                            ' 再認証ループへ落ちる
-                        Else
-                            Return False
-                        End If
+                ' 起動時の確認だけが「無効」回答の連続回数を数える
+                Dim decision = LICENSE.CheckLicenseFile(statusPath, True)
+                If decision.Verdict = LICENSE.LicenseVerdict.Usable Then
+                    MenuStripLogics.ShowLicenseNotice(decision)
+                    Return True
+                End If
+                lastError = decision.ErrorMessage
+
+                If decision.Verdict = LICENSE.LicenseVerdict.Revoked Then
+                    ' サーバーが無効と返した → ライセンスファイルを削除して再認証へ
+                    Dim res = MessageBox.Show(Loc.S("License_RevokedByServer"), Loc.S("License_Required"),
+                                              MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+                    If res = DialogResult.Yes Then
+                        Try : File.Delete(statusPath) : Catch : End Try
+                        ' 再認証ループへ落ちる
                     Else
-                        Return True
+                        Return False
                     End If
                 End If
             End If
@@ -252,37 +255,19 @@ Public Class Open_DUMP_Viewer
                 If Not File.Exists(statusPath) Then
                     msg = Loc.S("License_NotRegistered")
                 Else
-                    Dim errMsg As String = String.Empty
-                    Dim dummy1 As String = String.Empty
-                    Dim dummy2 As DateTime
-                    Dim dummy3 As String = String.Empty
-                    LICENSE.VerifyLicenseFile(statusPath, dummy1, dummy2, dummy3, errMsg)
-                    msg = Loc.SF("License_VerifyFailed", errMsg)
+                    msg = Loc.SF("License_VerifyFailed", lastError)
                 End If
 
                 Dim res = MessageBox.Show(msg, Loc.S("License_Required"),
                                           MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
 
                 If res = DialogResult.Yes Then
-                    MenuStripLogics.ライセンス認証ToolStripMenuItem()
-
-                    ' 認証成功したか再確認（ローカル + サーバー検証）
-                    If File.Exists(statusPath) Then
-                        Dim licenseKey As String = String.Empty
-                        Dim expiryDate As DateTime
-                        Dim holder As String = String.Empty
-                        Dim errMsg As String = String.Empty
-                        If LICENSE.VerifyLicenseFile(statusPath, licenseKey, expiryDate, holder, errMsg) Then
-                            ' サーバー有効性チェック
-                            If Not LICENSE.VerifyOnline(licenseKey) Then
-                                MessageBox.Show(Loc.S("License_RevokedByServer"), Loc.S("License_Required"),
-                                                MessageBoxButtons.OK, MessageBoxIcon.Warning)
-                                Try : File.Delete(statusPath) : Catch : End Try
-                                ' ループ継続（再認証）
-                            Else
-                                Return True
-                            End If
-                        End If
+                    ' ファイルを選ばせて判定する（署名の検証 + オンライン確認）。
+                    ' 使えると判定したファイルだけが保存される。オンライン確認を重ねないよう、ここで再確認はしない。
+                    ' ライセンスの知らせは、保存したときに ライセンス認証ToolStripMenuItem が出す
+                    Dim decision = MenuStripLogics.ライセンス認証ToolStripMenuItem()
+                    If decision IsNot Nothing AndAlso decision.Verdict = LICENSE.LicenseVerdict.Usable Then
+                        Return True
                     End If
                     ' 認証失敗 → ループ継続
                 Else
@@ -546,24 +531,15 @@ Public Class Open_DUMP_Viewer
     ''' <param name="e"></param>
     Private Sub ライセンス認証ToolStripMenuItem_Click(sender As Object, e As EventArgs) Handles ライセンス認証ToolStripMenuItem.Click
 
-        ' ライセンス認証ロジックを呼び出し
-        MenuStripLogics.ライセンス認証ToolStripMenuItem()
+        ' ライセンス認証ロジックを呼び出し（署名の検証 + オンライン確認で使えると判定したファイルだけが保存される）
+        Dim decision = MenuStripLogics.ライセンス認証ToolStripMenuItem()
 
         ' 試用版モードで認証成功した場合、試用版を解除
-        If COMMON.IsTrial Then
-            Dim appData = IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenDUMPViewer")
-            Dim statusPath = IO.Path.Combine(appData, "license.status")
-            If IO.File.Exists(statusPath) Then
-                Dim licenseKey As String = String.Empty
-                Dim expiryDate As DateTime
-                Dim holder As String = String.Empty
-                Dim errMsg As String = String.Empty
-                If LICENSE.VerifyLicenseFile(statusPath, licenseKey, expiryDate, holder, errMsg) Then
-                    COMMON.IsTrial = False
-                    Me.Text = "Open DUMP Viewer for Oracle database"
-                    COMMON.ReSet_StatusLavel()
-                End If
-            End If
+        ' （オンライン確認を重ねないよう、選んだファイルの判定をそのまま使う）
+        If COMMON.IsTrial AndAlso decision IsNot Nothing AndAlso decision.Verdict = LICENSE.LicenseVerdict.Usable Then
+            COMMON.IsTrial = False
+            Me.Text = "Open DUMP Viewer for Oracle database"
+            COMMON.ReSet_StatusLavel()
         End If
 
     End Sub

@@ -53,7 +53,15 @@ Public Class MenuStripLogics
 
 
 
-    Public Shared Sub ライセンス認証ToolStripMenuItem()
+    ''' <summary>
+    ''' ライセンスファイルを選ばせ、署名の検証とオンライン確認で「使える」と判定したときだけ保存する。
+    ''' 期限を過ぎて GraceDaysAfterFileExpiry 日の内のファイルは、オンライン確認が「使える」と答えたときだけ受ける。
+    ''' サーバーが「無効」（HTTP 200 かつ valid:false）と答えたファイルは受けない。このとき「無効」回答の
+    ''' 連続回数は進めず、登録済みのファイルも消さない。
+    ''' 保存したときは、起動時と同じライセンスの知らせ（支払い・ファイルの期限）も出す。
+    ''' </summary>
+    ''' <returns>選んだファイルの判定。取り消し・エラーのときは Nothing</returns>
+    Public Shared Function ライセンス認証ToolStripMenuItem() As LICENSE.LicenseDecision
         Try
             Using OpenFileDialog As New OpenFileDialog
                 OpenFileDialog.Title = Loc.S("License_FileDialogTitle")
@@ -66,13 +74,20 @@ Public Class MenuStripLogics
 
                 If OpenFileDialog.ShowDialog() = DialogResult.OK Then
                     Dim licPath As String = OpenFileDialog.FileName
-                    Dim licenseKey As String = String.Empty
-                    Dim expiryDate As DateTime
-                    Dim holder As String = String.Empty
-                    Dim errMsg As String = String.Empty
-                    If Not LICENSE.VerifyLicenseFile(licPath, licenseKey, expiryDate, holder, errMsg) Then
-                        MessageBox.Show(errMsg, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
-                        Return
+                    ' 「無効」回答の連続回数は数えない（数えるのは起動時の確認だけ）。
+                    ' valid:false ならこのファイルを受けず、失効の文を出すだけにする。
+                    ' オンライン確認は最大 5 秒かかるので、その間は待ちカーソルを出す
+                    Dim decision As LICENSE.LicenseDecision
+                    Dim previousCursor = Cursor.Current
+                    Cursor.Current = Cursors.WaitCursor
+                    Try
+                        decision = LICENSE.CheckLicenseFile(licPath, False)
+                    Finally
+                        Cursor.Current = previousCursor
+                    End Try
+                    If decision.Verdict <> LICENSE.LicenseVerdict.Usable Then
+                        MessageBox.Show(decision.ErrorMessage, Loc.S("Title_AuthFailed"), MessageBoxButtons.OK, MessageBoxIcon.Error)
+                        Return decision
                     End If
                     ' 認証成功時はAppDataにそのまま保存
                     Dim appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenDUMPViewer")
@@ -82,11 +97,25 @@ Public Class MenuStripLogics
                     MessageBox.Show(Loc.S("License_Success"), Loc.S("Title_AuthSuccess"), MessageBoxButtons.OK, MessageBoxIcon.Information)
                     ' ステータスバーにHolder名を反映
                     COMMON.ReSet_StatusLavel()
+                    ' 期限を過ぎて猶予の内のファイル・支払いを確認できないときは、起動時と同じ知らせを出す
+                    ShowLicenseNotice(decision)
+                    Return decision
                 End If
 
             End Using
         Catch ex As Exception
             MessageBox.Show(Loc.SF("License_AuthError", ex.Message), Loc.S("Title_Error"), MessageBoxButtons.OK, MessageBoxIcon.Error)
         End Try
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' ライセンスの知らせ（支払い・ファイルの期限）を出す（止めない。OK だけ。出すものが無ければ何もしない）。
+    ''' 起動時に登録済みのファイルを確かめたときと、［ライセンス認証］でファイルを保存したときに使う。
+    ''' </summary>
+    Public Shared Sub ShowLicenseNotice(decision As LICENSE.LicenseDecision)
+        Dim notice = LICENSE.BuildLicenseNotice(decision)
+        If String.IsNullOrEmpty(notice) Then Return
+        MessageBox.Show(notice, Loc.S("Title_Warning"), MessageBoxButtons.OK, MessageBoxIcon.Warning)
     End Sub
 End Class

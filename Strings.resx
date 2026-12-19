@@ -452,6 +452,11 @@ Open_DumpParser.dll が実行ファイルと同じフォルダにあることを
   <data name="License_VerifyError" xml:space="preserve"><value>検証エラー: {0}</value></data>
   <data name="License_RevokedByServer" xml:space="preserve"><value>このライセンスはサーバーにより無効化されています。新しいライセンスを取得してください。
 ライセンス認証画面を開きますか？</value></data>
+  <data name="License_RevokedByServerNoPrompt" xml:space="preserve"><value>このライセンスはサーバーにより無効化されています。新しいライセンスを取得してください。</value></data>
+  <data name="License_NewFileRequired" xml:space="preserve"><value>ライセンスファイルの期限（{0}）が過ぎています。ポータルから新しいライセンスファイルを取得してください。</value></data>
+  <data name="License_PaymentPastDue" xml:space="preserve"><value>お支払いを確認できませんでした。{0}まで使えます。ポータルで支払方法を変更してください。</value></data>
+  <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>お支払いを確認できませんでした。ポータルで支払方法を変更してください。</value></data>
+  <data name="License_FileExpiredInGrace" xml:space="preserve"><value>ライセンスファイルの期限（{0}）が過ぎています。{1}までに、ポータルから新しいライセンスファイルを取得し、［ライセンス認証］で読み込んでください。</value></data>
 
   <!-- ========== ヘルプビューアー (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>ヘルプ - Open DUMP Viewer for Oracle database</value></data>
