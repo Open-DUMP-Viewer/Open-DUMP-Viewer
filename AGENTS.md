@@ -488,6 +488,8 @@ C を対象に含める理由は、**信頼できない .dmp ファイルを直�
 | オンライン確認 | 起動時と、［ライセンス認証］でファイルを選んだとき（回数は数えない）に `POST https://api.odv.dev/licenses/check`。**ライセンスキーはボディで送る**（URL に載せない） |
 | 失効の判定 | 「HTTP 200 かつ `valid:false`」を 2 回連続で受けた場合のみ。404・429・5xx・通信失敗は許容。回数を数えるのは起動時の確認だけ（［ライセンス認証］で選んだファイルは 1 回の `valid:false` で受けないが、回数は進めず登録済みのファイルも消さない）。ファイルの期限の後か `status` が `expired` の `valid:false` は、失効ではなく期限切れとする（回数も進めない。`LICENSE.IsExpiredAnswer`） |
 | 期限の判定 | オンライン確認が「HTTP 200 かつ `valid:true`」ならファイルの期限 + 7 日まで使える（`GraceDaysAfterFileExpiry`。サーバーの支払い失敗の猶予と同じ日数）。判定不能ならファイルの期限まで。判定は `LICENSE.DecideLicenseUse` の 1 か所 |
+| 端末の印 | heartbeat と `/licenses/refresh` の `machine_hash`（SHA-256 の 64 字の小文字の 16 進）。`%LOCALAPPDATA%\Open_DUMP_Viewer\machine-id` に書いた値を使い続ける（`HeartbeatLogic.GetMachineHash`。Windows の大型アップデートで OS の説明の字が変わり、別の端末と数えられるのを防ぐ）。無い・形が違うときはコンピューター名などから今の作り方で作って書く（作れずに乱数の値になったときは書かない）。ローミングする `%APPDATA%` には置かない。ファイルを消すと、次の起動で今の作り方に戻る |
+| 新しいファイルの自動取得 | 起動時のオンライン確認が「HTTP 200 かつ `valid:true`」で、その `expires_at` の日がファイルの期限の日より後のとき（`LICENSE.IsNewerFileOnServer`）だけ、その起動の heartbeat が成功した後に 1 回 `POST https://api.odv.dev/licenses/refresh`（本文は `license_key` と `machine_hash` だけ。再試行しない。`LICENSE.TryRefreshLicenseFile`）。受けたファイルは、署名・同じキー・期限が今日と手元のファイルより後、を確かめてから `license.status` と入れ替える。**どの答え（`available:false`・404・5xx・通信失敗など）も失効の根拠にしない**（`license.check` に触れない。失効の判定は `/licenses/check` の答えだけ） |
 
 **ライセンスキーを URL に載せてはならない。** キーは顧客ポータルへのログインと署名済み
 ライセンスファイルの取得ができる実質的な資格情報であり、URL はアクセスログ・中間プロキシ・

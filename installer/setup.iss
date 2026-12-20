@@ -220,6 +220,9 @@ end;
 /// アンインストール時: 自動セットアップした Oracle Instant Client を片付ける。
 /// もう一方の版が残っているときは消さない (その版の impdp が使えなくなるため)。
 /// %APPDATA%\OpenDUMPViewer (license.status / license.check / heartbeat.last) は消さない。
+/// %LOCALAPPDATA%\Open_DUMP_Viewer\machine-id (端末の印。heartbeat と /licenses/refresh に使う)
+/// も消さない。下の RemoveDir は空のフォルダーしか消さないので、machine-id があれば
+/// 親フォルダーごと残る (入れ直しても同じ端末として扱われる)。
 /// ライセンスは安定版・ベータ版・ポータブル版で共有しており、ポータブル版の有無は
 /// 検出できない。ローカルのファイルを消してもサーバー側の割り当ては解放されない。
 /// </summary>
