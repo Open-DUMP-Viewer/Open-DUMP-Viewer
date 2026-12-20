@@ -6,6 +6,12 @@ Public Class Open_DUMP_Viewer
 
     Private Const MRU_MAX As Integer = 5
 
+    ''' <summary>
+    ''' 起動時の確認で、サーバーに新しいライセンスファイルがある見込み（LICENSE.IsNewerFileOnServer）と分かったか。
+    ''' True の起動だけ、heartbeat を送った後に新しいライセンスファイルの自動取得を 1 回試す。
+    ''' </summary>
+    Private _newerLicenseFileOnServer As Boolean
+
 #Region "フォームロード・初期化"
     Private Sub Open_DUMP_Viewer_Load(sender As Object, e As EventArgs) Handles MyBase.Load
         LocaleManager.InitializeLanguage()
@@ -21,8 +27,9 @@ Public Class Open_DUMP_Viewer
             Me.Text = "Open DUMP Viewer for Oracle database " & Loc.S("Trial_TitleSuffix")
         End If
 
-        ' ライセンス使用状況をバックグラウンドで送信（1日1回、UIをブロックしない）
-        If Not COMMON.IsTrial Then HeartbeatLogic.SendIfNeeded()
+        ' ライセンス使用状況をバックグラウンドで送信（1日1回、UIをブロックしない）。
+        ' 送れたら、サーバーに新しいライセンスファイルがある見込みの起動だけ、それを自動で取る
+        If Not COMMON.IsTrial Then SendHeartbeatAndRefreshLicense()
 
         ' アップデートチェック（バックグラウンド、通知のみ）
         ' MSIX (Microsoft Store) 配布版では Store が更新を担当するためスキップ
@@ -231,6 +238,8 @@ Public Class Open_DUMP_Viewer
                 ' 起動時の確認だけが「無効」回答の連続回数を数える
                 Dim decision = LICENSE.CheckLicenseFile(statusPath, True)
                 If decision.Verdict = LICENSE.LicenseVerdict.Usable Then
+                    ' サーバーに新しいライセンスファイルがある見込みなら、heartbeat の後に自動で取る
+                    _newerLicenseFileOnServer = decision.NewerFileOnServer
                     MenuStripLogics.ShowLicenseNotice(decision)
                     Return True
                 End If
@@ -282,6 +291,29 @@ Public Class Open_DUMP_Viewer
             Return False
         End Try
     End Function
+
+    ''' <summary>
+    ''' heartbeat を裏で送り（1 日 1 回）、送れたときは、起動時の確認でサーバーに新しいライセンスファイルが
+    ''' ある見込みと分かった起動だけ、新しいライセンスファイルの自動取得を 1 回だけ試す（画面を止めない）。
+    ''' 入れ替えたときだけ、状態の行の名義を読み直し、OK だけの知らせを 1 回出す。取らなかったときは何も出さない。
+    ''' </summary>
+    Private Async Sub SendHeartbeatAndRefreshLicense()
+        Try
+            Dim heartbeatSent = Await HeartbeatLogic.SendIfNeeded()
+            If Not heartbeatSent OrElse Not _newerLicenseFileOnServer Then Return
+
+            Dim newExpiry = Await Task.Run(Function() LICENSE.TryRefreshLicenseFile(HeartbeatLogic.GetMachineHash()))
+            If Not newExpiry.HasValue Then Return
+
+            ' Await の後は UI スレッドに戻っている（UpdateChecker と同じ渡し方）。
+            ' ［ライセンス認証］で読み込んだときと同じく、状態の行の名義を読み直す
+            COMMON.ReSet_StatusLavel()
+            MessageBox.Show(LICENSE.BuildRefreshedNotice(newExpiry.Value), Loc.S("Title_Info"),
+                            MessageBoxButtons.OK, MessageBoxIcon.Information)
+        Catch
+            ' 起動と画面を妨げない
+        End Try
+    End Sub
 #End Region
 
 #Region "メニューイベント: ダンプファイル"

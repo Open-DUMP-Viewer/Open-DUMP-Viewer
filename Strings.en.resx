@@ -457,6 +457,7 @@ Would you like to open the license activation dialog?</value></data>
   <data name="License_PaymentPastDue" xml:space="preserve"><value>Your payment could not be confirmed. The license remains usable until {0}. Please change your payment method in the portal.</value></data>
   <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Your payment could not be confirmed. Please change your payment method in the portal.</value></data>
   <data name="License_FileExpiredInGrace" xml:space="preserve"><value>The license file expiry date ({0}) has passed. By {1}, please obtain a new license file from the portal and load it with [License Activation].</value></data>
+  <data name="License_FileAutoRefreshed" xml:space="preserve"><value>A new license file (expiry date {0}) was obtained automatically and loaded.</value></data>
 
   <!-- ========== Help Viewer (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Help - Open DUMP Viewer for Oracle database</value></data>

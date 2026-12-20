@@ -454,6 +454,7 @@ Deseja abrir o diálogo de ativação de licença?</value></data>
   <data name="License_PaymentPastDue" xml:space="preserve"><value>Não foi possível confirmar seu pagamento. A licença pode continuar sendo usada até {0}. Por favor, altere a forma de pagamento no portal.</value></data>
   <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>Não foi possível confirmar seu pagamento. Por favor, altere a forma de pagamento no portal.</value></data>
   <data name="License_FileExpiredInGrace" xml:space="preserve"><value>A data de expiração do arquivo de licença ({0}) já passou. Até {1}, obtenha um novo arquivo de licença no portal e carregue-o em [Ativação de licença].</value></data>
+  <data name="License_FileAutoRefreshed" xml:space="preserve"><value>Um novo arquivo de licença (data de expiração: {0}) foi obtido e carregado automaticamente.</value></data>
 
   <!-- ========== Help Viewer (HelpViewerForm) ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>Ajuda - Open DUMP Viewer for Oracle database</value></data>

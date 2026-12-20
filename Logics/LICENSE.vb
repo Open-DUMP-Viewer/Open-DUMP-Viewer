@@ -182,6 +182,7 @@ Public Class LICENSE
         ''' <summary>
         ''' expires_at（Valid のときだけ読む。無い・日時として読めないときは Nothing）。
         ''' 使えるかの判定には使わない（判定は手元のライセンスファイルの期限で行う）。
+        ''' 新しいライセンスファイルを自動で取りに行くか（IsNewerFileOnServer）だけに使う。
         ''' </summary>
         Public Property ExpiresAt As DateTime?
     End Class
@@ -399,6 +400,11 @@ Public Class LICENSE
         Public Property PaymentGraceEndsOn As Date?
         ''' <summary>ライセンスファイルの期限が過ぎている（GraceDaysAfterFileExpiry 日の内）知らせを出すか</summary>
         Public Property NotifyFileExpired As Boolean
+        ''' <summary>
+        ''' サーバーに新しいライセンスファイルがある見込みか（IsNewerFileOnServer。使えるかの判定には関わらない）。
+        ''' 起動時の確認でこれが True のときだけ、heartbeat を送った後に TryRefreshLicenseFile を呼ぶ。
+        ''' </summary>
+        Public Property NewerFileOnServer As Boolean
     End Class
 
     ''' <summary>
@@ -492,6 +498,7 @@ Public Class LICENSE
         Dim online = CheckOnline(licenseKey, countRevokeStrikes)
         Dim decision = DecideLicenseUse(DateTime.Now.Date, expiryDate, online)
         decision.ErrorMessage = DescribeVerdict(decision)
+        decision.NewerFileOnServer = IsNewerFileOnServer(expiryDate, online)
         Return decision
     End Function
 
@@ -548,6 +555,219 @@ Public Class LICENSE
     Private Shared Function FormatShortDate(value As Date) As String
         Return value.ToString("d", CultureInfo.CurrentCulture)
     End Function
+#End Region
+
+#Region "新しいライセンスファイルの自動取得"
+    ''' <summary>
+    ''' 新しいライセンスファイルを取る API（/licenses/check・heartbeat と同じホスト）。
+    ''' ライセンスキーは URL ではなくリクエストボディで送る（/licenses/check と同じ理由）。
+    ''' </summary>
+    Private Const RefreshEndpoint As String = "https://api.odv.dev/licenses/refresh"
+
+    ''' <summary>
+    ''' /licenses/refresh が「渡さない」と答えたときの reason の語。ログにはこの語だけを出す
+    ''' （ほかの字が来たら unknown_reason と出し、受けた字をそのまま出さない）。
+    ''' </summary>
+    Private Shared ReadOnly KnownRefreshReasons As String() = {"not_usable", "no_file", "released", "not_seated"}
+
+    ''' <summary>
+    ''' サーバーに新しいライセンスファイルがある見込みかを返す（入力だけで決まる）。
+    ''' オンライン確認が「使える」（HTTP 200 かつ valid:true）と答え、その expires_at の日が
+    ''' 手元のライセンスファイルの期限の日より後のときだけ True。
+    ''' 分からない・失効・expires_at が無いか後でないときは False（取りに行かない）。
+    ''' </summary>
+    ''' <param name="fileExpiryDate">手元のライセンスファイルの期限</param>
+    ''' <param name="online">オンライン確認の結果（Nothing は判定不能とみなす）</param>
+    Public Shared Function IsNewerFileOnServer(fileExpiryDate As Date, online As OnlineCheckResult) As Boolean
+        If online Is Nothing OrElse online.Outcome <> OnlineCheckOutcome.Valid Then Return False
+        If Not online.ExpiresAt.HasValue Then Return False
+        Return online.ExpiresAt.Value.Date > fileExpiryDate.Date
+    End Function
+
+    ''' <summary>
+    ''' POST /licenses/refresh で新しいライセンスファイルを取り、確かめがすべて通ったときだけ
+    ''' 手元のライセンスファイル（license.status。［ライセンス認証］で読み込んだファイルを置く所）を入れ替える。
+    '''
+    ''' 起動時の確認で IsNewerFileOnServer が True だった起動の、heartbeat を送った後に 1 回だけ呼ぶ（再試行しない）。
+    ''' 網に出て最大 10 秒待つので、UI スレッドで呼ばない。
+    ''' どの答えも失効の根拠にしない（「無効」回答の連続回数に触れない。失効は /licenses/check の
+    ''' 「HTTP 200 かつ valid:false」だけ）。取らなかったときは何もしない（1 段目の動きのまま）。
+    ''' ライセンスキー・ファイルの中身・端末の印はログに出さない。
+    ''' </summary>
+    ''' <param name="machineHash">端末の印（HeartbeatLogic.GetMachineHash。heartbeat と同じもの）</param>
+    ''' <returns>入れ替えたときは新しいファイルの期限の日、ほかは Nothing</returns>
+    Public Shared Function TryRefreshLicenseFile(machineHash As String) As Date?
+        Try
+            Dim statusPath = LicenseStatusPath()
+            Dim licenseKey As String = ""
+            Dim expiryDate As DateTime
+            Dim holder As String = ""
+            Dim errMsg As String = ""
+            If Not VerifyLicenseSignature(statusPath, licenseKey, expiryDate, holder, errMsg) Then
+                TraceRefresh("手元のライセンスファイルを読めないため、取りに行きませんでした")
+                Return Nothing
+            End If
+
+            Dim body As String = Nothing
+            Using client As New HttpClient()
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Open-DUMP-Viewer")
+                client.Timeout = TimeSpan.FromSeconds(10)
+
+                ' 本文は license_key と machine_hash だけ
+                Dim payloadJson = "{""license_key"":""" & EscapeJsonString(licenseKey) & """," &
+                                  """machine_hash"":""" & EscapeJsonString(machineHash) & """}"
+                Using content As New StringContent(payloadJson, Encoding.UTF8, "application/json")
+                    Using response = client.PostAsync(RefreshEndpoint, content).Result
+                        ' 400・404・429・5xx など、HTTP 200 以外は取らない（状態コードだけをログに出す）
+                        If response.StatusCode <> HttpStatusCode.OK Then
+                            TraceRefresh("新しいライセンスファイルを取りませんでした（HTTP " & CInt(response.StatusCode).ToString() & "）")
+                            Return Nothing
+                        End If
+                        body = response.Content.ReadAsStringAsync().Result
+                    End Using
+                End Using
+            End Using
+
+            Return ApplyRefreshAnswer(body, statusPath, DateTime.Now.Date)
+        Catch ex As Exception
+            ' 網の誤り・時間切れ（例外の型の名前だけをログに出す）
+            TraceRefresh("新しいライセンスファイルを取りませんでした（" & ex.GetBaseException().GetType().Name & "）")
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' /licenses/refresh の HTTP 200 の答えの本文を読み、available が true で license_file が字のときだけ、
+    ''' 受けたファイルを確かめて入れ替える（網に出ない）。
+    ''' available が false（reason は not_usable・no_file・released・not_seated）・読めない答えは何もしない。
+    ''' </summary>
+    ''' <param name="body">答えの本文</param>
+    ''' <param name="statusPath">手元のライセンスファイル（license.status）のパス</param>
+    ''' <param name="today">今日（端末の日付）</param>
+    ''' <returns>入れ替えたときは新しいファイルの期限の日、ほかは Nothing</returns>
+    Friend Shared Function ApplyRefreshAnswer(body As String, statusPath As String, today As Date) As Date?
+        Dim licenseFileText As String = Nothing
+        Try
+            Using bodyDoc = JsonDocument.Parse(body)
+                Dim doc = bodyDoc.RootElement
+                Dim availableProp As JsonElement
+                If doc.ValueKind <> JsonValueKind.Object OrElse Not doc.TryGetProperty("available", availableProp) Then
+                    TraceRefresh("新しいライセンスファイルを取りませんでした（読めない答え）")
+                    Return Nothing
+                End If
+                If availableProp.ValueKind = JsonValueKind.False Then
+                    TraceRefresh("新しいライセンスファイルを取りませんでした（" & RefreshReasonWord(ReadOptionalString(doc, "reason")) & "）")
+                    Return Nothing
+                End If
+                If availableProp.ValueKind = JsonValueKind.True Then
+                    licenseFileText = ReadOptionalString(doc, "license_file")
+                End If
+            End Using
+        Catch
+            TraceRefresh("新しいライセンスファイルを取りませんでした（読めない答え）")
+            Return Nothing
+        End Try
+
+        If String.IsNullOrEmpty(licenseFileText) Then
+            TraceRefresh("新しいライセンスファイルを取りませんでした（読めない答え）")
+            Return Nothing
+        End If
+        Return ReplaceLicenseFile(licenseFileText, statusPath, today)
+    End Function
+
+    ''' <summary>
+    ''' 受けたライセンスファイルを、手元のファイルと同じフォルダーの一時のファイルに書き、
+    ''' (a) 今の署名の確かめ（VerifyLicenseSignature。［ライセンス認証］で読み込むときと同じ署名と読み取り）が通り、
+    ''' (b)(c) CheckRefreshedLicense が通ったときだけ、手元のファイルを置き換える
+    ''' （途中で落ちても壊れたファイルを残さない）。通らなければ一時のファイルを消して捨てる。
+    ''' </summary>
+    Private Shared Function ReplaceLicenseFile(licenseFileText As String, statusPath As String, today As Date) As Date?
+        Dim tempPath As String = Nothing
+        Try
+            tempPath = statusPath & "." & Guid.NewGuid().ToString("N") & ".tmp"
+            File.WriteAllText(tempPath, licenseFileText, New UTF8Encoding(False))
+
+            ' (a) 署名と読み取り
+            Dim newKey As String = ""
+            Dim newExpiry As DateTime
+            Dim newHolder As String = ""
+            Dim errMsg As String = ""
+            If Not VerifyLicenseSignature(tempPath, newKey, newExpiry, newHolder, errMsg) Then
+                TraceRefresh("受けたライセンスファイルを捨てました（署名か中身の確かめが通らない）")
+                Return Nothing
+            End If
+
+            ' (b)(c) 置き換える直前の手元のファイルと比べる（取りに行く間に［ライセンス認証］で替わっていても、それと比べる）
+            Dim currentKey As String = ""
+            Dim currentExpiry As DateTime
+            Dim currentHolder As String = ""
+            If Not VerifyLicenseSignature(statusPath, currentKey, currentExpiry, currentHolder, errMsg) Then
+                TraceRefresh("受けたライセンスファイルを捨てました（手元のライセンスファイルを読めない）")
+                Return Nothing
+            End If
+            Dim rejectReason = CheckRefreshedLicense(today, currentKey, currentExpiry, newKey, newExpiry)
+            If rejectReason IsNot Nothing Then
+                TraceRefresh("受けたライセンスファイルを捨てました（" & rejectReason & "）")
+                Return Nothing
+            End If
+
+            File.Move(tempPath, statusPath, True)
+            tempPath = Nothing
+            TraceRefresh("新しいライセンスファイルを自動で取得し、入れ替えました")
+            Return newExpiry.Date
+        Catch ex As Exception
+            TraceRefresh("受けたライセンスファイルを捨てました（" & ex.GetType().Name & "）")
+            Return Nothing
+        Finally
+            If tempPath IsNot Nothing Then
+                Try : File.Delete(tempPath) : Catch : End Try
+            End If
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' サーバーから受けたライセンスファイル（署名は確かめ済み）で手元のファイルを入れ替えてよいかを決める（入力だけで決まる）。
+    ''' (b) キーが手元のファイルのキーと同じ（大文字と小文字も区別する）。
+    ''' (c) ファイルの期限の日が、今日より後で、手元のファイルの期限の日より後。
+    ''' </summary>
+    ''' <returns>入れ替えてよいときは Nothing、だめなときはわけの語（ログに出す。キーや日付の値は含めない）</returns>
+    Public Shared Function CheckRefreshedLicense(today As Date, currentKey As String, currentExpiry As Date, newKey As String, newExpiry As Date) As String
+        If String.IsNullOrEmpty(newKey) OrElse Not String.Equals(newKey, currentKey, StringComparison.Ordinal) Then Return "key_mismatch"
+        If newExpiry.Date <= today.Date Then Return "not_after_today"
+        If newExpiry.Date <= currentExpiry.Date Then Return "not_after_current_file"
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' 新しいライセンスファイルを自動で取得して入れ替えたときの知らせの文（日付は BuildLicenseNotice と同じ短い日付の形）。
+    ''' UI スレッドで呼ぶ（表示の言語は UI スレッドの設定）。
+    ''' </summary>
+    Public Shared Function BuildRefreshedNotice(newExpiryDate As Date) As String
+        Return Loc.SF("License_FileAutoRefreshed", FormatShortDate(newExpiryDate))
+    End Function
+
+    ''' <summary>
+    ''' 手元のライセンスファイル（%APPDATA%\OpenDUMPViewer\license.status）のパス
+    ''' </summary>
+    Private Shared Function LicenseStatusPath() As String
+        Dim appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenDUMPViewer")
+        Return Path.Combine(appData, "license.status")
+    End Function
+
+    ''' <summary>
+    ''' reason をログに出す語にする（知っている語のほかは unknown_reason）
+    ''' </summary>
+    Private Shared Function RefreshReasonWord(reason As String) As String
+        If reason IsNot Nothing AndAlso Array.IndexOf(KnownRefreshReasons, reason) >= 0 Then Return reason
+        Return "unknown_reason"
+    End Function
+
+    ''' <summary>
+    ''' 新しいライセンスファイルの自動取得のログを 1 行出す（Trace。キー・ファイルの中身・端末の印は渡さない）
+    ''' </summary>
+    Private Shared Sub TraceRefresh(message As String)
+        Trace.WriteLine(message, "License")
+    End Sub
 #End Region
 
 #Region "ライセンス情報取得"

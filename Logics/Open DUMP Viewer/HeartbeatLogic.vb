@@ -19,7 +19,12 @@ Public Class HeartbeatLogic
     ''' ハートビートを送信する（1日1回制限付き、非同期・非ブロッキング）。
     ''' UI スレッドをブロックしないため、エラーは静かに無視する。
     ''' </summary>
-    Public Shared Sub SendIfNeeded()
+    ''' <returns>
+    ''' この起動でハートビートを送れた（サーバーが成功を返した）とき True になるタスク。
+    ''' 送らなかった（今日は送信済み・ライセンスファイルが無い・使えない）・送れなかったときは False。
+    ''' 新しいライセンスファイルの自動取得は、True のときだけ試す。
+    ''' </returns>
+    Public Shared Function SendIfNeeded() As Task(Of Boolean)
         Try
             Dim appData = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -30,13 +35,13 @@ Public Class HeartbeatLogic
             If File.Exists(lastFile) Then
                 Dim lastText = File.ReadAllText(lastFile).Trim()
                 If lastText = DateTime.UtcNow.ToString("yyyy-MM-dd") Then
-                    Return ' 今日は既に送信済み
+                    Return Task.FromResult(False) ' 今日は既に送信済み
                 End If
             End If
 
             ' ライセンス情報を取得
             Dim statusPath = Path.Combine(appData, "license.status")
-            If Not File.Exists(statusPath) Then Return
+            If Not File.Exists(statusPath) Then Return Task.FromResult(False)
 
             ' 署名が正しく、ファイルの期限の日 + GraceDaysAfterFileExpiry 日までなら送る
             ' （期限を過ぎて猶予の内の端末も記録するため。heartbeat は使えるかの判定に使わず、
@@ -44,25 +49,28 @@ Public Class HeartbeatLogic
             Dim licenseKey As String = ""
             Dim holder As String = ""
             If Not LICENSE.TryReadLicenseWithinGrace(statusPath, licenseKey, holder) Then
-                Return ' ライセンスが無効なら送信しない
+                Return Task.FromResult(False) ' ライセンスが無効なら送信しない
             End If
 
             ' バックグラウンドで送信（UIをブロックしない）
-            Task.Run(Function() SendHeartbeatAsync(licenseKey, appData, lastFile))
+            Return Task.Run(Of Boolean)(Function() SendHeartbeatAsync(licenseKey, appData, lastFile))
 
         Catch
             ' 起動を妨げない
+            Return Task.FromResult(False)
         End Try
-    End Sub
+    End Function
 
     ''' <summary>
     ''' ハートビートデータを収集しAPIへ送信する
     ''' </summary>
+    ''' <returns>サーバーが成功を返したとき True</returns>
     Private Shared Async Function SendHeartbeatAsync(
         licenseKey As String,
         appData As String,
         lastFile As String
-    ) As Task
+    ) As Task(Of Boolean)
+        Dim sent As Boolean = False
         Try
             Dim machineHash = GetMachineHash()
             Dim isDomainJoined = CheckDomainJoined()
@@ -92,6 +100,7 @@ Public Class HeartbeatLogic
                 Dim response = Await client.PostAsync(HeartbeatEndpoint, jsonContent)
 
                 If response.IsSuccessStatusCode Then
+                    sent = True
                     ' 送信成功 → 最終送信日を記録
                     Directory.CreateDirectory(appData)
                     File.WriteAllText(lastFile, DateTime.UtcNow.ToString("yyyy-MM-dd"))
@@ -101,6 +110,7 @@ Public Class HeartbeatLogic
         Catch
             ' ネットワークエラー等は静かに無視（次回起動時にリトライ）
         End Try
+        Return sent
     End Function
 
 #Region "端末の印"

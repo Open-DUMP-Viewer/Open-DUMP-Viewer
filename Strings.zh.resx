@@ -453,6 +453,7 @@ https://www.odv.dev/
   <data name="License_PaymentPastDue" xml:space="preserve"><value>无法确认您的付款。可继续使用至 {0}。请在门户中更改付款方式。</value></data>
   <data name="License_PaymentPastDueNoDate" xml:space="preserve"><value>无法确认您的付款。请在门户中更改付款方式。</value></data>
   <data name="License_FileExpiredInGrace" xml:space="preserve"><value>许可证文件的有效期（{0}）已过。请最迟于 {1} 从门户获取新的许可证文件，并通过[许可证激活]导入。</value></data>
+  <data name="License_FileAutoRefreshed" xml:space="preserve"><value>已自动获取并导入新的许可证文件（有效期至 {0}）。</value></data>
 
   <!-- ========== Help Viewer ========== -->
   <data name="Help_FormTitle" xml:space="preserve"><value>帮助 - Open DUMP Viewer for Oracle database</value></data>
