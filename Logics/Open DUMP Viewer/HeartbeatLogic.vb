@@ -64,7 +64,7 @@ Public Class HeartbeatLogic
         lastFile As String
     ) As Task
         Try
-            Dim machineHash = ComputeMachineHash()
+            Dim machineHash = GetMachineHash()
             Dim isDomainJoined = CheckDomainJoined()
             Dim osVersion = RuntimeInformation.OSDescription
             Dim asm = Reflection.Assembly.GetExecutingAssembly()
@@ -103,12 +103,146 @@ Public Class HeartbeatLogic
         End Try
     End Function
 
+#Region "端末の印"
     ''' <summary>
-    ''' マシン固有のSHA-256ハッシュを生成する。
+    ''' 端末の印を書くフォルダーの名前（%LOCALAPPDATA% 配下。Oracle Client の自動セットアップと同じフォルダー）
+    ''' </summary>
+    Private Const LocalDataFolderName As String = "Open_DUMP_Viewer"
+
+    ''' <summary>
+    ''' 端末の印を書くファイルの名前（中身は印の 64 字だけ）
+    ''' </summary>
+    Private Const MachineIdFileName As String = "machine-id"
+
+    ''' <summary>
+    ''' 印のファイルとして読む大きさの上限（バイト）。これより大きいファイルは形が違うとみなす
+    ''' </summary>
+    Private Const MaxMachineIdFileBytes As Long = 1024
+
+    Private Shared ReadOnly _machineHashLock As New Object()
+
+    ''' <summary>
+    ''' この起動で取り出した端末の印（1 つの起動の中では、1 度取り出した印を覚えて使う）
+    ''' </summary>
+    Private Shared _machineHash As String
+
+    ''' <summary>
+    ''' 端末の印（machine_hash。SHA-256 の 64 字の小文字の 16 進）を返す。
+    ''' heartbeat と、新しいライセンスファイルの自動取得（/licenses/refresh）の両方がこれを使う。
+    '''
+    ''' なぜ手元に書くか（2026-12-20 の決め）: 印は OS の説明の字（版の番号を含む）からも作るので、
+    ''' Windows の大きな更新で字が変わると、同じ PC が別の端末として数えられる（ライセンスの席が埋まり、
+    ''' 新しいライセンスファイルを自動で取れなくなる）。そこで、初めに今の作り方（ComputeMachineHash）で
+    ''' 作った印を手元のファイル（%LOCALAPPDATA%\Open_DUMP_Viewer\machine-id）に書き、以後はそれを使う。
+    ''' Windows の大きな更新でも、アプリの版の替わり目でも変わらない。
+    ''' ファイルはローミングしない %LOCALAPPDATA% に置く（%APPDATA% に置くと、ドメインのローミング
+    ''' プロファイルでほかの PC に同じ印が写るため）。
+    ''' ファイルを消すと、次の起動で今の作り方に戻る（作り直した印を書く。OS の説明の字などが
+    ''' 前と同じなら、前と同じ印になる）。
+    ''' </summary>
+    Public Shared Function GetMachineHash() As String
+        SyncLock _machineHashLock
+            If _machineHash Is Nothing Then
+                _machineHash = LoadOrCreateMachineHash(GetMachineIdPath())
+            End If
+            Return _machineHash
+        End SyncLock
+    End Function
+
+    ''' <summary>
+    ''' 手元のファイルに印があり、64 字の小文字の 16 進ならそれを返す。
+    ''' 無い・読めない・形が違うときは今の作り方（ComputeMachineHash）で作り、ファイルに書いてから返す
+    ''' （書けなくても、作った印を返す。書けなかったことはログに 1 行出す。印の字はログに出さない）。
+    ''' 今の作り方で作れずに乱数の印になったときは、ファイルに書かない（次の起動でまた今の作り方を試す）。
+    ''' </summary>
+    ''' <param name="idPath">印のファイルのパス（Nothing・空なら読まず、書かない）</param>
+    Friend Shared Function LoadOrCreateMachineHash(idPath As String) As String
+        Dim stored = TryReadMachineHash(idPath)
+        If stored IsNot Nothing Then Return stored
+
+        Dim isRandom As Boolean
+        Dim hash = ComputeMachineHash(isRandom)
+        If isRandom Then Return hash
+
+        Dim failure = TryWriteMachineHash(idPath, hash)
+        If failure IsNot Nothing Then
+            Trace.WriteLine("端末の印を手元のファイルに書けませんでした（" & failure & "）", "Heartbeat")
+        End If
+        Return hash
+    End Function
+
+    ''' <summary>
+    ''' 64 字の小文字の 16 進（端末の印の形）かを返す
+    ''' </summary>
+    Friend Shared Function IsMachineHashText(value As String) As Boolean
+        If value Is Nothing OrElse value.Length <> 64 Then Return False
+        For Each c In value
+            If Not ((c >= "0"c AndAlso c <= "9"c) OrElse (c >= "a"c AndAlso c <= "f"c)) Then Return False
+        Next
+        Return True
+    End Function
+
+    ''' <summary>
+    ''' 印のファイルのパス（%LOCALAPPDATA%\Open_DUMP_Viewer\machine-id）。フォルダーが取れなければ Nothing
+    ''' </summary>
+    Private Shared Function GetMachineIdPath() As String
+        Try
+            Dim localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)
+            If String.IsNullOrEmpty(localAppData) Then Return Nothing
+            Return Path.Combine(localAppData, LocalDataFolderName, MachineIdFileName)
+        Catch
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' 印のファイルを読む（前後の空白・改行は落とす）。無い・読めない・形が違うときは Nothing
+    ''' </summary>
+    Private Shared Function TryReadMachineHash(idPath As String) As String
+        If String.IsNullOrEmpty(idPath) Then Return Nothing
+        Try
+            Dim info As New FileInfo(idPath)
+            If Not info.Exists OrElse info.Length > MaxMachineIdFileBytes Then Return Nothing
+            Dim text = File.ReadAllText(idPath, Encoding.UTF8).Trim()
+            If IsMachineHashText(text) Then Return text
+        Catch
+            ' 読めない → 今の作り方で作り直す
+        End Try
+        Return Nothing
+    End Function
+
+    ''' <summary>
+    ''' 印をファイルに書く。同じフォルダーに一時のファイルを書いてから置き換える（途中で落ちても壊れた字を残さない）。
+    ''' フォルダーが無ければ作る。
+    ''' </summary>
+    ''' <returns>書けたら Nothing、書けなければわけ（例外の型の名前。パスや印の字は含めない）</returns>
+    Private Shared Function TryWriteMachineHash(idPath As String, hash As String) As String
+        If String.IsNullOrEmpty(idPath) Then Return "NoLocalApplicationData"
+        Dim tempPath As String = Nothing
+        Try
+            Directory.CreateDirectory(Path.GetDirectoryName(idPath))
+            tempPath = idPath & "." & Guid.NewGuid().ToString("N") & ".tmp"
+            File.WriteAllText(tempPath, hash, New UTF8Encoding(False))
+            File.Move(tempPath, idPath, True)
+            tempPath = Nothing
+            Return Nothing
+        Catch ex As Exception
+            Return ex.GetType().Name
+        Finally
+            If tempPath IsNot Nothing Then
+                Try : File.Delete(tempPath) : Catch : End Try
+            End If
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' マシン固有のSHA-256ハッシュを生成する（端末の印の今の作り方。GetMachineHash が手元のファイルに無いときだけ呼ぶ）。
     ''' マシン名・プロセッサ数・OSバージョン・ユーザー名から生成。
     ''' 個人を特定できない不可逆ハッシュとなる。
     ''' </summary>
-    Private Shared Function ComputeMachineHash() As String
+    ''' <param name="isRandom">[out] 作れずに、起動ごとに変わる乱数の印を返したとき True</param>
+    Private Shared Function ComputeMachineHash(ByRef isRandom As Boolean) As String
+        isRandom = False
         Try
             ' マシン固有情報を結合（個人を特定しない範囲で一意性を確保）
             Dim raw = String.Join("|", {
@@ -125,6 +259,7 @@ Public Class HeartbeatLogic
             End Using
         Catch
             ' フォールバック: ランダムハッシュ（再起動ごとに変わるが、送信は可能）
+            isRandom = True
             Using sha = SHA256.Create()
                 Dim fallback = Guid.NewGuid().ToString()
                 Dim hashBytes = sha.ComputeHash(Encoding.UTF8.GetBytes(fallback))
@@ -132,6 +267,7 @@ Public Class HeartbeatLogic
             End Using
         End Try
     End Function
+#End Region
 
     ''' <summary>
     ''' マシンがActive Directoryドメインに参加しているか確認する。
