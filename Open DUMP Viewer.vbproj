@@ -143,7 +143,7 @@
       (GHSA-jhxf-6qff-p2jg) があり、NuGet Audit がビルドを止めるため、修正版を直接指定する。
       SqlClient の更新でこの版以上が入るようになったら外す
     -->
-    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
   </ItemGroup>
 
   <!-- WebView2 WPF DLL の WindowsBase バージョン競合警告を抑制 (WinForms アプリのため WPF DLL は不使用) -->
